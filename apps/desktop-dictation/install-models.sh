@@ -7,6 +7,7 @@ if (( $# > 1 )); then
 fi
 source_dir="${1:-}"
 model_dir="${XDG_DATA_HOME:-$HOME/.local/share}/desktop-dictation/models"
+t3_model_dir="${T3_SPEECH_MODELS_DIR:-$HOME/.t3/userdata/speech/models}"
 install -d "$model_dir"
 exec 9>"$model_dir/.install.lock"
 flock 9
@@ -16,6 +17,16 @@ trap '[[ -z "$staged" ]] || rm -f -- "$staged"' EXIT
 install_model() {
     local repo="$1" revision="$2" name="$3" sha="$4"
     local destination="$model_dir/$name"
+    local shared="$t3_model_dir/$name"
+    if [[ -z "$source_dir" && -f "$shared" ]] &&
+       [[ "$(sha256sum < "$shared")" == "$sha  -" ]]; then
+        if [[ -e "$destination" || -L "$destination" ]] && [[ ! "$destination" -ef "$shared" ]]; then
+            rm -f -- "$destination"
+            echo "Removed duplicate model: $destination"
+        fi
+        echo "Model ready (shared with T3 Code): $name"
+        return
+    fi
     if [[ -f "$destination" && ! -L "$destination" ]] &&
        [[ "$(sha256sum < "$destination")" == "$sha  -" ]]; then
         echo "Model ready: $name"

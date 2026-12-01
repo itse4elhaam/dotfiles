@@ -2,7 +2,7 @@
 
 Place the caret in a text field and hold **Super + Left Alt**. A blue and lavender outline marks the window that was active when recording began. Its lower edge and the waveform on the bottom card follow the microphone. The card shows the words as Parakeet recognizes them. Release either key to finish, then let both keys up for insertion. Press **Esc** during a hold to cancel it.
 
-Speech recognition runs locally. The service uses the English Parakeet Unified 0.6B Q8_0 model, Silero voice detection, a native CPU speech engine and a microphone accessible through PulseAudio or PipeWire’s PulseAudio service. Each hold records up to five minutes. Audio stays in memory. The recognizer stays warm for 15 minutes between holds.
+Speech recognition runs locally. The service uses the English Parakeet Unified 0.6B Q8_0 model, Silero voice detection, the native `transcribe.cpp` engine with automatic Vulkan GPU acceleration (falling back to CPU if GPU setup fails), and a microphone accessible through PulseAudio or PipeWire’s PulseAudio service. Each hold records up to five minutes. Audio stays in memory. The recognizer pre-warms its shaders on startup and stays warm for 15 minutes between holds.
 
 ## Install
 
@@ -12,7 +12,7 @@ On a Pop!_OS X11 desktop, run:
 apps/desktop-dictation/install.sh
 ```
 
-The installer downloads pinned engine and model files, verifies their hashes, and starts the user service. To reuse model files you already have, pass the directory containing both GGUF files to `install.sh`. The installer makes independent copies in `${XDG_DATA_HOME:-$HOME/.local/share}/desktop-dictation/models`. For model provenance and terms, see the [Parakeet model card](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) and the [Silero model card](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf).
+The installer downloads the pinned engine, verifies model hashes, and starts the user service. When T3 Code already has verified Parakeet and Silero GGUF models in `~/.t3/userdata/speech/models`, desktop dictation reuses them directly and removes any duplicate copy in `${XDG_DATA_HOME:-$HOME/.local/share}/desktop-dictation/models`. Otherwise it downloads them into `${XDG_DATA_HOME:-$HOME/.local/share}/desktop-dictation/models` (or copies from a directory argument passed to `install.sh`). For model provenance and terms, see the [Parakeet model card](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) and the [Silero model card](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf).
 
 The desktop overlay uses system Python 3, GTK 3, PyGObject, pycairo, python-xlib and `parec`. It registers its bundled Inter typeface inside its own process. Use `systemctl --user status desktop-dictation` to check the service and `journalctl --user -u desktop-dictation` for diagnostics. Disable it with `systemctl --user disable --now desktop-dictation`.
 
