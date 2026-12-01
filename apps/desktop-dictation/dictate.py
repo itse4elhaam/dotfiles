@@ -16,6 +16,7 @@ from pathlib import Path
 from selection import ClipboardBackup, TextSelection
 from overlay import Gdk, GLib, Gtk, Overlay
 from glow import RecordingGlow
+from priority import ScopePauseGuard
 from gi.repository import GdkX11, Gio
 from Xlib import X, XK, display, error
 from Xlib.ext import xfixes, xinput
@@ -123,6 +124,8 @@ class Recording:
             while not self.finished:
                 data = self.audio.get()
                 if data is None:
+                    if not self.cancelled and not self.finished:
+                        self.app.priority_guard.pause()
                     pipe.write(b":finish\n")
                     pipe.flush()
                     break
@@ -145,6 +148,8 @@ class Recording:
                     return
         except (ValueError, KeyError, OSError):
             pass
+        finally:
+            self.app.priority_guard.resume()
         self.post(self.app.failure, "Speech engine unavailable · check service log")
 
     def release(self):
@@ -154,6 +159,7 @@ class Recording:
 
     def close(self):
         self.finished = True
+        self.app.priority_guard.resume()
         if self.mic and self.mic.poll() is None:
             self.mic.terminate()
             self.mic.wait()
@@ -185,6 +191,8 @@ class Dictation:
         self.navigation_guards = {}  # client -> last hold when navigation was observed
         self.overlay = Overlay(self.copy_recovery, self.paused_clients, self.resume_from_card)
         self.glow = RecordingGlow(self.x)
+        self.priority_guard = ScopePauseGuard()
+        self.priority_guard.install_cleanup_handlers()
         self.recording = None
         self.worker = None
         self.idle_since = time.monotonic()
@@ -1087,5 +1095,6 @@ if __name__ == "__main__":
     finally:
         if app.recording:
             app.recording.close()
+        app.priority_guard.resume()
         app.stop_worker()
         app.x.close()

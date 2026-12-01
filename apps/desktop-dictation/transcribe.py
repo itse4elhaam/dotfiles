@@ -138,7 +138,7 @@ def resolve_model(name, data_dir=None, t3_dir=None, override_dir=None):
     raise FileNotFoundError(f"Missing speech model {name} (searched: {searched})")
 
 
-def cpu_threads(max_cores=6):
+def cpu_threads():
     env_threads = os.getenv("OMP_NUM_THREADS")
     if env_threads and env_threads.isdigit() and int(env_threads) > 0:
         return int(env_threads)
@@ -154,7 +154,7 @@ def cpu_threads(max_cores=6):
         if siblings not in seen_cores:
             seen_cores.add(siblings)
             distinct.append(cpu)
-    return max(1, min(max_cores, len(distinct) or len(allowed)))
+    return max(1, len(distinct) or len(allowed))
 
 
 def load_asr_model(model_cls, path, requested="auto"):

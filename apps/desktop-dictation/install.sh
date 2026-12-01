@@ -4,7 +4,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 "$here/install-models.sh" "$@"
 /usr/bin/python3 -I "$here/install-engine.py"
 install -d "$HOME/.local/share/desktop-dictation" "$HOME/.config/systemd/user"
-for file in dictate.py overlay.py glow.py selection.py forest.jpg transcribe.py; do
+for file in dictate.py overlay.py glow.py priority.py selection.py forest.jpg transcribe.py; do
     install -m 644 "$here/$file" "$HOME/.local/share/desktop-dictation/$file"
 done
 # Remove obsolete runtime files from earlier desktop-dictation installs.

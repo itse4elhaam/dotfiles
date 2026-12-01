@@ -1,12 +1,16 @@
 from array import array
+import os
+import time
 import unittest
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from transcribe import SpeechGate, clean, load_asr_model, read_settings, resolve_model
+from priority import ScopePauseGuard, _cgroup_is_already_stopped
+from transcribe import SpeechGate, clean, cpu_threads, load_asr_model, read_settings, resolve_model
 
 
 class CleanupTests(unittest.TestCase):
@@ -90,6 +94,115 @@ class CleanupTests(unittest.TestCase):
         short = array("f", [1.0] * (2 * 512))
         self.assertEqual(len(gate_short.filter(short)), 0)
         self.assertEqual(len(gate_short.filter(array("f"), final=True)), 2 * 512)
+
+    def test_cpu_threads_uses_all_physical_cores_without_cap(self):
+        # 10 physical cores (20 logical CPUs) should not be capped at 6.
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OMP_NUM_THREADS", None)
+            with patch("os.sched_getaffinity", return_value=set(range(20))):
+                def fake_read_text(self):
+                    cpu = int(self.parent.parent.name.removeprefix("cpu"))
+                    core = cpu // 2
+                    return f"{core * 2},{core * 2 + 1}\n"
+                with patch.object(Path, "read_text", fake_read_text):
+                    self.assertEqual(cpu_threads(), 10)
+
+
+class ScopePauseGuardTests(unittest.TestCase):
+    def _make_runner(self, units_output, cgroups, calls, fail_units=()):
+        def fake_run(cmd, timeout=2.0):
+            calls.append(cmd)
+            if "list-units" in cmd:
+                return SimpleNamespace(returncode=0, stdout=units_output, stderr="")
+            if "show" in cmd:
+                unit = cmd[-1]
+                return SimpleNamespace(returncode=0, stdout=cgroups.get(unit, "") + "\n", stderr="")
+            if "kill" in cmd:
+                unit = cmd[-1]
+                rc = 1 if unit in fail_units else 0
+                return SimpleNamespace(returncode=rc, stdout="", stderr="")
+            return SimpleNamespace(returncode=1, stdout="", stderr="unexpected")
+        return fake_run
+
+    def test_normal_pause_and_resume_skips_already_stopped_scopes(self):
+        calls = []
+        units_out = (
+            "capped-heavy-a-1.scope loaded active running ffmpeg\n"
+            "capped-heavy-b-2.scope loaded active running nightwatch-paused\n"
+        )
+        cgroups = {
+            "capped-heavy-a-1.scope": "/user.slice/capped-heavy-a-1.scope",
+            "capped-heavy-b-2.scope": "/user.slice/capped-heavy-b-2.scope",
+        }
+        guard = ScopePauseGuard(
+            max_pause_seconds=15.0,
+            run_cmd=self._make_runner(units_out, cgroups, calls),
+            is_stopped=lambda cg: "heavy-b" in cg,
+        )
+        paused = guard.pause()
+        self.assertEqual(paused, ["capped-heavy-a-1.scope"])
+        self.assertEqual(guard.paused_units, ["capped-heavy-a-1.scope"])
+
+        resumed = guard.resume()
+        self.assertEqual(resumed, ["capped-heavy-a-1.scope"])
+        self.assertEqual(guard.paused_units, [])
+        # Idempotent second resume does nothing.
+        self.assertEqual(guard.resume(), [])
+
+        sigstop_units = [c[-1] for c in calls if "--signal=SIGSTOP" in c]
+        sigcont_units = [c[-1] for c in calls if "--signal=SIGCONT" in c]
+        self.assertEqual(sigstop_units, ["capped-heavy-a-1.scope"])
+        self.assertEqual(sigcont_units, ["capped-heavy-a-1.scope"])
+
+    def test_context_manager_resumes_on_exception(self):
+        calls = []
+        units_out = "capped-heavy-a-1.scope loaded active running ffmpeg\n"
+        guard = ScopePauseGuard(
+            max_pause_seconds=15.0,
+            run_cmd=self._make_runner(units_out, {}, calls),
+            is_stopped=lambda cg: False,
+        )
+        with self.assertRaises(RuntimeError):
+            with guard:
+                self.assertEqual(guard.paused_units, ["capped-heavy-a-1.scope"])
+                raise RuntimeError("transcription failed")
+        self.assertEqual(guard.paused_units, [])
+        self.assertEqual([c[-1] for c in calls if "--signal=SIGCONT" in c], ["capped-heavy-a-1.scope"])
+
+    def test_watchdog_timeout_auto_resumes(self):
+        calls = []
+        units_out = "capped-heavy-a-1.scope loaded active running ffmpeg\n"
+        guard = ScopePauseGuard(
+            max_pause_seconds=0.05,
+            run_cmd=self._make_runner(units_out, {}, calls),
+            is_stopped=lambda cg: False,
+        )
+        guard.pause()
+        self.assertEqual(guard.paused_units, ["capped-heavy-a-1.scope"])
+        deadline = time.monotonic() + 1.0
+        while guard.paused_units and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(guard.paused_units, [])
+        self.assertEqual([c[-1] for c in calls if "--signal=SIGCONT" in c], ["capped-heavy-a-1.scope"])
+
+    def test_cgroup_stopped_detection_proc_state_and_freeze(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            cg_root = root / "cgroup"
+            proc_root = root / "proc"
+            cg_dir = cg_root / "user.slice" / "capped-a.scope"
+            cg_dir.mkdir(parents=True)
+            (cg_dir / "cgroup.procs").write_text("1234\n")
+            (proc_root / "1234").mkdir(parents=True)
+            (proc_root / "1234" / "status").write_text("Name:\tffmpeg\nState:\tS (sleeping)\n")
+            self.assertFalse(_cgroup_is_already_stopped("/user.slice/capped-a.scope", cg_root, proc_root))
+
+            (proc_root / "1234" / "status").write_text("Name:\tffmpeg\nState:\tT (stopped)\n")
+            self.assertTrue(_cgroup_is_already_stopped("/user.slice/capped-a.scope", cg_root, proc_root))
+
+            (proc_root / "1234" / "status").write_text("Name:\tffmpeg\nState:\tR (running)\n")
+            (cg_dir / "cgroup.freeze").write_text("1\n")
+            self.assertTrue(_cgroup_is_already_stopped("/user.slice/capped-a.scope", cg_root, proc_root))
 
 
 if __name__ == "__main__":
