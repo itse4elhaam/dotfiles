@@ -24,11 +24,16 @@ def exercise(directory, real, other):
     if real:
         # Exercise the worker with an empty home and just its own runtime and models.
         installed = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "desktop-dictation"
+        t3_models = Path.home() / ".t3/userdata/speech/models"
+        model_source = installed / "models"
+        if not (model_source / "parakeet-unified-en-0.6b-Q8_0.gguf").is_file() and t3_models.is_dir():
+            model_source = t3_models
         fixture_home = directory / "home"
         data_home = fixture_home / ".local/share"
         app_data = data_home / "desktop-dictation"
         app_data.mkdir(parents=True)
-        for asset in (installed / "models", *installed.glob("engine-*")):
+        (app_data / "models").symlink_to(model_source)
+        for asset in installed.glob("engine-*"):
             (app_data / asset.name).symlink_to(asset)
         os.environ.update(HOME=str(fixture_home), XDG_DATA_HOME=str(data_home),
                           XDG_CONFIG_HOME=str(fixture_home / ".config"))

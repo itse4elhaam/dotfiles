@@ -258,8 +258,7 @@ class Dictation:
                 raise FileNotFoundError(self.worker_path)
             self.worker = subprocess.Popen(
                 ["/usr/bin/python3", "-I", str(self.worker_path)],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True,
-                env={**os.environ, "OMP_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "2"})
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
         return self.worker
 
     def stop_worker(self):
@@ -896,7 +895,7 @@ class Dictation:
                 if self.recording is rec:
                     self.commit(text)
                 return False
-            GLib.timeout_add(35, after_release)
+            GLib.timeout_add(10, after_release)
             return
         self.events()
         if self.recording is not rec:
@@ -1081,6 +1080,8 @@ if __name__ == "__main__":
     if os.environ.get("XDG_SESSION_TYPE", "x11") != "x11":
         sys.exit("Desktop dictation requires an X11 session")
     app = Dictation()
+    if not app.locked:
+        GLib.idle_add(lambda: (app.get_worker(), False)[1])
     try:
         Gtk.main()
     finally:
