@@ -322,6 +322,54 @@ class AutoCloseVerificationTests(unittest.TestCase):
         self.assertEqual(stub.pending, [])
         self.assertEqual(calls[-1], ("next_recovery", None))
 
+    def test_retarget_updates_target_client_and_paste_keys_for_new_focus(self):
+        import dictate
+        from Xlib import XK
+
+        windows = {
+            100: SimpleNamespace(get_wm_class=lambda: ("google-chrome", "Google-chrome")),
+            200: SimpleNamespace(get_wm_class=lambda: ("ghostty", "Ghostty")),
+        }
+        clients = {
+            100: ("process", 10, 1000),
+            101: ("process", 10, 1000),
+            200: ("process", 20, 2000),
+            201: ("process", 20, 2000),
+        }
+        app = SimpleNamespace(
+            x=SimpleNamespace(
+                create_resource_object=lambda kind, xid: windows[xid],
+                get_selection_owner=lambda atom: 0,
+                pending_events=lambda: 0,
+            ),
+            selection=SimpleNamespace(
+                atom=1,
+                client_id=lambda xid: clients[xid],
+            ),
+            clipboard_generation=0,
+            lock_masks={0},
+            focus=lambda: (200, 201),
+            focus_inside=lambda active, focused: (active, focused) in ((100, 101), (200, 201)),
+            hold_blocked=lambda client: False,
+            keyboard_available=lambda: True,
+        )
+        rec = SimpleNamespace(
+            unsafe=False,
+            target=(100, 101),
+            client=clients[100],
+            app_name="Google-chrome",
+            paste_keys=(XK.XK_Control_L, XK.XK_v),
+            clipboard_generation=0,
+            clipboard_owner=0,
+            backup=SimpleNamespace(ready=True),
+        )
+        new_client = dictate.Dictation.retarget(app, rec, app.focus())
+        self.assertEqual(new_client, clients[200])
+        self.assertEqual(rec.target, (200, 201))
+        self.assertEqual(rec.app_name, "Ghostty")
+        self.assertEqual(rec.paste_keys, (XK.XK_Control_L, XK.XK_Shift_L, XK.XK_v))
+        self.assertIsNone(dictate.Dictation.paste_blocked_reason(app, rec, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

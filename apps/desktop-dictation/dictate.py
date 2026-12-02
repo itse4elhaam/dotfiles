@@ -50,22 +50,11 @@ class Recording:
         self.finished = False
         self.got_final = False
         self.last_partial = ""
-        self.unsafe = not app.focus_inside(*target)
-        self.target = target
-        self.client = app.selection.client_id(self.target[0])
+        self.unsafe = False
+        app.retarget(self, target)
         self.clipboard_generation = app.clipboard_generation
         self.clipboard_owner = app.x.get_selection_owner(app.selection.atom)
-        try:
-            window = app.x.create_resource_object("window", target[0])
-            wm_class = window.get_wm_class() if target[0] else None
-            self.app_name = wm_class[-1] if wm_class else f"application {self.client[1]}"
-            self.paste_keys = paste_shortcut(wm_class)
-        except error.BadWindow:
-            self.paste_keys = ()
-            self.unsafe = True
-        if not self.paste_keys or app.hold_blocked(self.client):
-            self.backup = None
-        elif app.pending_backup is not None and self.clipboard_owner == app.selection.window:
+        if app.pending_backup is not None and self.clipboard_owner == app.selection.window:
             # Keep serving the first paste until its client reads it or it expires.
             self.backup = app.pending_backup
             self.clipboard_owner = app.selection.window if self.backup.values else X.NONE
@@ -483,19 +472,11 @@ class Dictation:
             elif self.recording:
                 if event.type == X.KeyPress and event.detail == self.escape:
                     self.cancel()
-                elif event.type == X.KeyPress:
-                    self.recording.unsafe = True
-                elif getattr(event, "extension", None) == self.xi:
-                    if event.evtype == xinput.RawButtonPress:
-                        if struct.unpack_from("=I", event.data, 6)[0] not in (4, 5, 6, 7):
-                            self.recording.unsafe = True
-                    elif event.evtype == xinput.RawKeyPress:
-                        # XI2 raw detail is a CARD32 at byte 16 of the wire event.
-                        code = struct.unpack_from("=I", event.data, 6)[0]
-                        if code == self.escape and self.held:
-                            self.cancel()
-                        elif code not in self.chord:
-                            self.recording.unsafe = True
+                elif getattr(event, "extension", None) == self.xi and event.evtype == xinput.RawKeyPress:
+                    # XI2 raw detail is a CARD32 at byte 16 of the wire event.
+                    code = struct.unpack_from("=I", event.data, 6)[0]
+                    if code == self.escape and self.held:
+                        self.cancel()
         if manual_paste and self.finish_manual_paste:
             if self.pending_read == "redirected" or self.focus() != self.paste_target:
                 self.interrupt_paste()
@@ -613,12 +594,31 @@ class Dictation:
             self.start()
         self.check_release(keys)
 
+    def retarget(self, rec, target):
+        rec.target = target
+        rec.client = self.selection.client_id(target[0])
+        try:
+            window = self.x.create_resource_object("window", target[0])
+            wm_class = window.get_wm_class() if target[0] else None
+            rec.app_name = wm_class[-1] if wm_class else f"application {rec.client[1]}"
+            rec.paste_keys = paste_shortcut(wm_class)
+        except error.BadWindow:
+            rec.app_name = f"application {rec.client[1]}"
+            rec.paste_keys = ()
+        return rec.client
+
     def tick(self):
         self.events()
         rec = self.recording
         if rec:
-            if self.focus() != rec.target:
-                rec.unsafe = True
+            current = self.focus()
+            if current != rec.target:
+                self.retarget(rec, current)
+                if rec.released is None and not rec.unsafe:
+                    active, _ = current
+                    window = (GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), active)
+                              if active else None)
+                    self.glow.track(window)
             if rec.unsafe and self.glow.target:
                 self.glow.stop()
             elif self.glow.get_visible():
@@ -637,10 +637,6 @@ class Dictation:
         self.overlay.level(rms)
         rec = self.recording
         if rec.released is None and not rec.unsafe and self.glow.target:
-            if not self.glow.get_visible() and self.focus() != rec.target:
-                rec.unsafe = True
-                self.glow.stop()
-                return
             self.glow.level(self.overlay.levels[-1])
 
     def cancel(self):
@@ -961,18 +957,21 @@ class Dictation:
 
         # A new hold permits one bounded offer. Guard the restored clipboard
         # again unless the user deliberately pastes or resumes.
-        renewed_hold = hold_serial if client in self.navigation_guards else None
+        default_guard = object()
 
-        def confirm(keep_replay=False, guard_hold=renewed_hold):
-            late_client = client if guard_hold is not None else None
+        def confirm(keep_replay=False, guard_hold=default_guard):
+            target_client = rec.client
+            if guard_hold is default_guard:
+                guard_hold = hold_serial if target_client in self.navigation_guards else None
+            late_client = target_client if guard_hold is not None else None
             delivered_exact = (
                 self.selection.delivered_text == text
-                and self.selection.delivered_recipient == client
+                and self.selection.delivered_recipient == target_client
             )
             verified_paste = (
                 delivered_exact
                 and late_client is None
-                and client not in self.paused_clients
+                and target_client not in self.paused_clients
                 and self.pending_read in ("tagged", "untagged", "typing")
                 and self.focus() == rec.target
                 and self.focus_inside(*rec.target)
@@ -980,18 +979,19 @@ class Dictation:
             restore(late_client=late_client, keep_replay=keep_replay and late_client is None)
             self.record_history(text, app=rec.app_name, outcome="pasted")
             if late_client is not None:
-                self.paused_clients[client] = rec.app_name
-                self.navigation_guards[client] = guard_hold
+                self.paused_clients[target_client] = rec.app_name
+                self.navigation_guards[target_client] = guard_hold
                 if rec.backup.values:
                     self.watch_guarded_windows()
                 else:
-                    self.watch_resume_shortcut(client, rec.target, self.paste_shift_states)
+                    self.watch_resume_shortcut(target_client, rec.target, self.paste_shift_states)
             if self.lock_generation == lock_generation:
                 self.overlay.recover_confirmed(
                     text, show=self.recording is None, client=late_client, auto_close=verified_paste
                 )
 
         def interrupt():
+            target_client = rec.client
             if self.pending_read == "tagged":
                 # Empty backups can keep a delivered GTK offer alive for a
                 # second conversion. A redirect ends that gesture successfully.
@@ -999,15 +999,15 @@ class Dictation:
                 return False
             navigated = self.pending_read in ("navigation", "redirected")
             unread_timeout = self.pending_read is None and time.monotonic() >= self.replay_deadline
-            restore(client)
+            restore(target_client)
             self.record_history(text, app=rec.app_name, outcome="recovery")
             if navigated:
-                self.watch_resume_shortcut(client, rec.target, self.paste_shift_states)
+                self.watch_resume_shortcut(target_client, rec.target, self.paste_shift_states)
             # A conversion need not be the paste that changes the field.
-            self.paused_clients[client] = rec.app_name
+            self.paused_clients[target_client] = rec.app_name
             if self.lock_generation == lock_generation:
                 reason = "App didn’t read the paste" if unread_timeout else None
-                self.overlay.recover(text, client=client, show=self.recording is None, reason=reason)
+                self.overlay.recover(text, client=target_client, show=self.recording is None, reason=reason)
             return False
 
         def settle(deadline=False):
@@ -1061,6 +1061,7 @@ class Dictation:
         self.x.grab_server()
         try:
             self.x.sync()
+            client = self.retarget(rec, self.focus())
             modifiers = self.root.query_pointer().mask & 0xff
             reason = self.paste_blocked_reason(rec, modifiers)
             if reason is None:
