@@ -1,6 +1,7 @@
 import ctypes
 import math
 import os
+import subprocess
 import time
 from collections import deque
 from pathlib import Path
@@ -71,10 +72,13 @@ class Overlay(Gtk.Window):
         self.resume.set_tooltip_text("Allow clipboard reads and automatic paste in this application")
         self.resume.connect("clicked", self.resume_paste)
         self.actions.add(self.resume)
-        for title, callback in (("Copy", self.copy_recovery), ("×", self.dismiss_recovery)):
+        for title, callback in (("History", self.open_history), ("Copy", self.copy_recovery), ("×", self.dismiss_recovery)):
             button = Gtk.Button.new_with_label(title)
             button.set_focus_on_click(False)
-            button.set_tooltip_text("Copy transcript" if title == "Copy" else "Dismiss")
+            button.set_tooltip_text(
+                "Browse recent dictation history" if title == "History"
+                else "Copy transcript" if title == "Copy" else "Dismiss"
+            )
             button.connect("clicked", callback)
             if title == "Copy":
                 self.copy_button = button
@@ -223,11 +227,15 @@ class Overlay(Gtk.Window):
         if show:
             self.show_recovery()
 
-    def recover_confirmed(self, text, show, client=None):
+    def recover_confirmed(self, text, show, client=None, auto_close=False):
         # A conversion acknowledges the shortcut, not insertion into a field.
         if self.confirmed_card is not None:
             self.pending = [card for card in self.pending if card is not self.confirmed_card]
         self.confirmed_card = (text, "Sent to app", client)
+        if auto_close and client is None:
+            if show:
+                self.next_recovery()
+            return
         self.pending.append(self.confirmed_card)
         if show:
             self.show_recovery()
@@ -306,16 +314,26 @@ class Overlay(Gtk.Window):
         if showing:
             self.next_recovery()
 
+    def open_history(self, *_):
+        script = Path(__file__).with_name("history.py")
+        if script.is_file():
+            subprocess.Popen(["/usr/bin/python3", str(script), "--gui"], start_new_session=True)
+
     def copy_recovery(self, *_):
         text = self.recovery
-        if text is None:
+        if text is None or not self.pending:
             return
-        if self.pending.pop() is self.confirmed_card:
+        card = self.pending[-1]
+        if not self.copy_text(text):
+            self.status.set_text("Copy unverified · try again")
+            return
+        if card in self.pending:
+            self.pending.remove(card)
+        if card is self.confirmed_card:
             self.confirmed_card = None
-        self.copy_text(text)
         # Copy may itself expire an earlier paste and queue its transcript.
         # Keep all transcript cards, then offer Resume for each paused app.
-        self.pending = [card for card in self.pending if card[0] is not None]
+        self.pending = [item for item in self.pending if item[0] is not None]
         self.pending.extend((None, "Copied · ready in other apps", client) for client in self.paused_clients)
         self.next_recovery()
 

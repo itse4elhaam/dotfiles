@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from history import DictationHistory
 from priority import ScopePauseGuard, _cgroup_is_already_stopped
 from transcribe import SpeechGate, clean, cpu_threads, load_asr_model, merge_settings, read_settings, resolve_model
 
@@ -240,6 +241,86 @@ class ScopePauseGuardTests(unittest.TestCase):
             (proc_root / "1234" / "status").write_text("Name:\tffmpeg\nState:\tR (running)\n")
             (cg_dir / "cgroup.freeze").write_text("1\n")
             self.assertTrue(_cgroup_is_already_stopped("/user.slice/capped-a.scope", cg_root, proc_root))
+
+
+class DictationHistoryTests(unittest.TestCase):
+    def test_records_caps_at_100_and_prunes_weekly(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "history.json"
+            history = DictationHistory(path=path, max_entries=100, retention_seconds=7 * 86400)
+            base = 1_700_000_000.0
+            # Entry older than 7 days should be pruned once newer entries are recorded.
+            history.record("Stale prompt", app="chrome", outcome="pasted", now=base - 8 * 86400)
+            for i in range(105):
+                history.record(f"Prompt {i}", app="t3", outcome="pasted", now=base + i)
+            entries = history.load(now=base + 200)
+            self.assertEqual(len(entries), 100)
+            self.assertEqual(entries[0]["text"], "Prompt 104")
+            self.assertEqual(entries[-1]["text"], "Prompt 5")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
+            # Fast-forward 8 days: weekly prune removes all expired entries.
+            removed = history.prune(now=base + 200 + 8 * 86400)
+            self.assertEqual(removed, 100)
+            self.assertEqual(history.load(now=base + 200 + 8 * 86400), [])
+
+    def test_ignores_empty_and_recovers_from_corrupt_json(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "history.json"
+            path.write_text("{corrupt", encoding="utf-8")
+            history = DictationHistory(path=path)
+            self.assertEqual(history.load(), [])
+            self.assertIsNone(history.record("   "))
+            entry = history.record("Valid prompt", app="ghostty", outcome="recovery")
+            self.assertIsNotNone(entry)
+            self.assertEqual([e["text"] for e in history.load()], ["Valid prompt"])
+
+
+class AutoCloseVerificationTests(unittest.TestCase):
+    def _make_overlay_stub(self, copy_result=True):
+        import overlay
+        calls = []
+        status = SimpleNamespace(text="", set_text=lambda value: setattr(status, "text", value))
+        stub = SimpleNamespace(
+            pending=[],
+            confirmed_card=None,
+            paused_clients={},
+            recovery=None,
+            status=status,
+            copy_text=lambda text: calls.append(("copy", text)) or copy_result,
+            next_recovery=lambda: calls.append(("next_recovery", None)),
+            show_recovery=lambda: calls.append(("show_recovery", None)),
+        )
+        return overlay.Overlay, stub, calls
+
+    def test_verified_paste_auto_closes_while_preserving_recall(self):
+        Overlay, stub, calls = self._make_overlay_stub()
+        Overlay.recover_confirmed(stub, "Hello world", show=True, client=None, auto_close=True)
+        self.assertEqual(stub.pending, [])
+        self.assertEqual(stub.confirmed_card, ("Hello world", "Sent to app", None))
+        self.assertEqual(calls, [("next_recovery", None)])
+
+    def test_paused_client_paste_does_not_auto_close(self):
+        Overlay, stub, calls = self._make_overlay_stub()
+        client = ("process", 123, 456)
+        Overlay.recover_confirmed(stub, "Hello world", show=True, client=client, auto_close=True)
+        self.assertEqual(len(stub.pending), 1)
+        self.assertEqual(calls, [("show_recovery", None)])
+
+    def test_copy_only_closes_when_clipboard_is_verified(self):
+        Overlay, stub, calls = self._make_overlay_stub(copy_result=False)
+        card = ("Important prompt", "Ready to copy", None)
+        stub.pending.append(card)
+        stub.recovery = card[0]
+        Overlay.copy_recovery(stub)
+        self.assertEqual(stub.pending, [card])
+        self.assertEqual(stub.status.text, "Copy unverified · try again")
+        self.assertEqual(calls, [("copy", "Important prompt")])
+
+        stub.copy_text = lambda text: True
+        Overlay.copy_recovery(stub)
+        self.assertEqual(stub.pending, [])
+        self.assertEqual(calls[-1], ("next_recovery", None))
 
 
 if __name__ == "__main__":
