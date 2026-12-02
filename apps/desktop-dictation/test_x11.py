@@ -1538,18 +1538,17 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     while app.overlay.recovery is not None:
         app.overlay.dismiss_recovery()
 
-    # Consecutive GTK pastes retain only the latest acknowledged card.
+    # Verified GTK pastes self-close immediately and retain only the latest card for SIGUSR1 recall.
     for entry, transcript in ((first, "Direct A"), (second, "Direct B")):
         entry.grab_focus()
         audio.with_suffix(".txt").write_text(transcript)
         hold("Alt_L", "Super_L")
         keys("keyup", "Super_L", "keyup", "Alt_L")
         until(lambda: entry.get_text() == transcript and app.pending_backup is None)
-    assert len(app.overlay.pending) == 1 and app.overlay.recovery == "Direct B"
-    assert app.overlay.status.get_text() == "Sent to app"
-    until(lambda: not app.overlay.get_visible(), 6)
+    assert not app.overlay.pending and not app.overlay.get_visible()
     os.kill(os.getpid(), signal.SIGUSR1)
     until(lambda: app.overlay.get_visible() and app.overlay.recovery == "Direct B")
+    assert app.overlay.status.get_text() == "Sent to app"
     assert window.get_focus() is second
     app.overlay.dismiss_recovery()
     second.set_text("")

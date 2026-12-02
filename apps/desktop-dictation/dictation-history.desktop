@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dictation History
+Comment=Browse and copy recent voice dictation prompts
+Exec=/usr/bin/python3 /home/elhaam/.local/share/desktop-dictation/history.py --gui
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;

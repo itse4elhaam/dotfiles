@@ -65,6 +65,8 @@ class TextSelection:
         self.restore = None
         self.text = ""
         self.time = 0
+        self.delivered_text = None
+        self.delivered_recipient = None
 
     def client_id(self, window_id):
         base = window_id & ~self.x.display.info.resource_id_mask
@@ -106,6 +108,8 @@ class TextSelection:
         self.restore = on_read
         self.text = text
         self.time = timestamp
+        self.delivered_text = None
+        self.delivered_recipient = None
         return True
 
     def dispatch(self, timestamp):
@@ -123,7 +127,8 @@ class TextSelection:
         self.text = text
         self.time = timestamp
         self.guarded_reads = set(paused_clients)
-        self.x.flush()
+        self.x.sync()
+        return self.x.get_selection_owner(self.atom) == self.window and self.text == text
 
     def serve(self, request, client, interrupted_client=None):
         prop = request.property or request.target
@@ -193,6 +198,8 @@ class TextSelection:
         elif (untagged or delivering) and prop and target in self.formats:
             self.allow_current_time = untagged
             self.replay = (self.press_time, self.text)
+            self.delivered_text = self.text
+            self.delivered_recipient = client
             self.restore(untagged=untagged)
 
     def notify(self, request, prop):
@@ -206,6 +213,8 @@ class TextSelection:
         self.recipient = None
         self.other_clients = {}
         self.text = ""
+        self.delivered_text = None
+        self.delivered_recipient = None
         self.x.grab_server()
         try:
             if self.x.get_selection_owner(self.atom) == self.window:

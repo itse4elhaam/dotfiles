@@ -16,6 +16,7 @@ from pathlib import Path
 from selection import ClipboardBackup, TextSelection
 from overlay import Gdk, GLib, Gtk, Overlay
 from glow import RecordingGlow
+from history import DictationHistory
 from priority import ScopePauseGuard
 from gi.repository import GdkX11, Gio
 from Xlib import X, XK, display, error
@@ -191,6 +192,8 @@ class Dictation:
         self.navigation_guards = {}  # client -> last hold when navigation was observed
         self.overlay = Overlay(self.copy_recovery, self.paused_clients, self.resume_from_card)
         self.glow = RecordingGlow(self.x)
+        self.history = DictationHistory()
+        self.last_history_prune = 0.0
         self.priority_guard = ScopePauseGuard()
         self.priority_guard.install_cleanup_handlers()
         self.recording = None
@@ -578,9 +581,22 @@ class Dictation:
 
     def maintenance(self):
         self.events()
-        if not self.recording and self.worker and time.monotonic() - self.idle_since >= 900:
+        now = time.monotonic()
+        if not self.recording and self.worker and now - self.idle_since >= 900:
             self.stop_worker()
+        if now - self.last_history_prune >= 3600:
+            self.last_history_prune = now
+            try:
+                self.history.prune()
+            except OSError:
+                pass
         return True
+
+    def record_history(self, text, app="", outcome="pasted"):
+        try:
+            self.history.record(text, app=app, outcome=outcome)
+        except OSError as error:
+            print(f"Dictation history write failed: {error}", file=sys.stderr)
 
     def modifiers_changed(self, keymap=None):
         # GDK receives XKB modifier changes even during Mutter's Super grab.
@@ -720,6 +736,8 @@ class Dictation:
 
     def recover(self, text, incomplete=False, reason=None):
         client = self.recording.client
+        app_name = getattr(self.recording, "app_name", "")
+        self.record_history(text, app=app_name, outcome="partial" if incomplete else "recovery")
         self.end()
         self.overlay.recover(text, incomplete, client, reason=reason)
 
@@ -728,9 +746,15 @@ class Dictation:
         if self.paused_clients or self.selection.gestures:
             self.clipboard_generation += 1
             timestamp = GdkX11.x11_get_server_time(self.overlay.get_window())
-            self.selection.copy(text, timestamp, self.paused_clients)
-        else:
-            self.clipboard.set_text(text, -1)
+            return self.selection.copy(text, timestamp, self.paused_clients)
+        self.clipboard.set_text(text, -1)
+        self.clipboard.store()
+        Gdk.Display.get_default().flush()
+        self.x.sync()
+        return (
+            self.x.get_selection_owner(self.selection.atom) != X.NONE
+            and self.clipboard.wait_for_text() == text
+        )
 
     def paste_keys_available(self, window, client, keys, v_masks, locks):
         # A passive grab can intercept any press, starting with bare Control.
@@ -941,7 +965,20 @@ class Dictation:
 
         def confirm(keep_replay=False, guard_hold=renewed_hold):
             late_client = client if guard_hold is not None else None
+            delivered_exact = (
+                self.selection.delivered_text == text
+                and self.selection.delivered_recipient == client
+            )
+            verified_paste = (
+                delivered_exact
+                and late_client is None
+                and client not in self.paused_clients
+                and self.pending_read in ("tagged", "untagged", "typing")
+                and self.focus() == rec.target
+                and self.focus_inside(*rec.target)
+            )
             restore(late_client=late_client, keep_replay=keep_replay and late_client is None)
+            self.record_history(text, app=rec.app_name, outcome="pasted")
             if late_client is not None:
                 self.paused_clients[client] = rec.app_name
                 self.navigation_guards[client] = guard_hold
@@ -950,7 +987,9 @@ class Dictation:
                 else:
                     self.watch_resume_shortcut(client, rec.target, self.paste_shift_states)
             if self.lock_generation == lock_generation:
-                self.overlay.recover_confirmed(text, show=self.recording is None, client=late_client)
+                self.overlay.recover_confirmed(
+                    text, show=self.recording is None, client=late_client, auto_close=verified_paste
+                )
 
         def interrupt():
             if self.pending_read == "tagged":
@@ -961,6 +1000,7 @@ class Dictation:
             navigated = self.pending_read in ("navigation", "redirected")
             unread_timeout = self.pending_read is None and time.monotonic() >= self.replay_deadline
             restore(client)
+            self.record_history(text, app=rec.app_name, outcome="recovery")
             if navigated:
                 self.watch_resume_shortcut(client, rec.target, self.paste_shift_states)
             # A conversion need not be the paste that changes the field.
