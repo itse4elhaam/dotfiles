@@ -47,6 +47,37 @@ def read_settings(path):
         return {}
 
 
+def merge_custom_words(*word_lists):
+    merged = {}
+    order = []
+    for words in word_lists:
+        for word in words or ():
+            term = word["term"]
+            key = term.casefold()
+            if key not in merged:
+                order.append(key)
+                merged[key] = {"term": term, "aliases": [], "_seen": set()}
+            else:
+                merged[key]["term"] = term
+            entry = merged[key]
+            for alias in word.get("aliases", []):
+                alias_key = alias.casefold()
+                if alias_key not in entry["_seen"]:
+                    entry["_seen"].add(alias_key)
+                    entry["aliases"].append(alias)
+    return [{"term": merged[key]["term"], "aliases": merged[key]["aliases"]} for key in order]
+
+
+def merge_settings(base, override):
+    merged = {**base, **override}
+    if "speechCustomWords" in base or "speechCustomWords" in override:
+        merged["speechCustomWords"] = merge_custom_words(
+            base.get("speechCustomWords", []),
+            override.get("speechCustomWords", []),
+        )
+    return merged
+
+
 def clean(text, settings):
     spellings = {}
     for word in settings.get("speechCustomWords", []):
@@ -202,7 +233,7 @@ def recognize():
             for raw_line in sys.stdin.buffer:
                 line = raw_line.rstrip(b"\r\n")
                 if line == b":start" and stream is None:
-                    settings = {**read_settings(T3_CLIENT_SETTINGS), **read_settings(CONFIG)}
+                    settings = merge_settings(read_settings(T3_CLIENT_SETTINGS), read_settings(CONFIG))
                     terms = [w["term"] for w in settings.get("speechCustomWords", [])]
                     stream = session.stream(vocabulary=terms if terms and model.supports("vocabulary") else None)
                     gate = SpeechGate(vad, silero.vad_info.frame_samples) if settings.get("speechSilenceFiltering", True) else None

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from priority import ScopePauseGuard, _cgroup_is_already_stopped
-from transcribe import SpeechGate, clean, cpu_threads, load_asr_model, read_settings, resolve_model
+from transcribe import SpeechGate, clean, cpu_threads, load_asr_model, merge_settings, read_settings, resolve_model
 
 
 class CleanupTests(unittest.TestCase):
@@ -28,6 +28,43 @@ class CleanupTests(unittest.TestCase):
             {"term": "C++", "aliases": ["see plus plus"]},
         ]}
         self.assertEqual(clean("V S CODE and see plus plus", settings), "VS Code and C++")
+
+    def test_merge_settings_combines_custom_words_and_deduplicates_aliases(self):
+        t3 = {
+            "speechRemoveFillerWords": True,
+            "speechCustomWords": [
+                {"term": "truedevs", "aliases": ["true devs", "Trudas"]},
+                {"term": "T3 Only", "aliases": ["t three only"]},
+            ],
+        }
+        local = {
+            "speechRemoveFillerWords": False,
+            "speechCustomWords": [
+                {"term": "TrueDevs", "aliases": ["True Devs", "ProDevs"]},
+                {"term": "Local Only", "aliases": ["loc only"]},
+            ],
+        }
+        merged = merge_settings(t3, local)
+        self.assertFalse(merged["speechRemoveFillerWords"])
+        self.assertEqual(
+            merged["speechCustomWords"],
+            [
+                {"term": "TrueDevs", "aliases": ["true devs", "Trudas", "ProDevs"]},
+                {"term": "T3 Only", "aliases": ["t three only"]},
+                {"term": "Local Only", "aliases": ["loc only"]},
+            ],
+        )
+
+    def test_tracked_vocabulary_settings_load_and_round_trip(self):
+        repo_settings = Path(__file__).resolve().parents[2] / ".config/desktop-dictation/settings.json"
+        settings = read_settings(repo_settings)
+        words = settings.get("speechCustomWords", [])
+        self.assertEqual(len(words), 69)
+        for entry in words:
+            term = entry["term"]
+            for spelling in [term, *entry.get("aliases", [])]:
+                self.assertEqual(clean(spelling, settings), term)
+                self.assertEqual(clean(f"Use {spelling} today.", settings), f"Use {term} today.")
 
     def test_filler_boundaries_and_newlines(self):
         self.assertEqual(clean("Uh, Album\nhmm, aluminum. ммм.", {}), "Album\n aluminum.")
