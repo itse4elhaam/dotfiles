@@ -28,4 +28,11 @@ if [[ -f "$source_settings" && ! -e "$dest_settings" && ! -L "$dest_settings" ]]
 fi
 systemctl --user daemon-reload
 systemctl --user enable "$unit"
+main_pid="$(systemctl --user show -p MainPID --value "$unit" 2>/dev/null || true)"
+if [[ -n "$main_pid" && "$main_pid" != "0" ]]; then
+    while pgrep -P "$main_pid" -x parec >/dev/null 2>&1; do
+        echo "Waiting for active dictation recording to finish before restarting $unit..."
+        sleep 0.5
+    done
+fi
 systemctl --user restart "$unit"
