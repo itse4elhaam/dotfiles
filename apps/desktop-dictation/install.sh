@@ -19,6 +19,12 @@ destination="$HOME/.config/systemd/user/$unit"
 if [[ ! "$source_unit" -ef "$destination" ]]; then
     install -m 644 "$source_unit" "$destination"
 fi
+source_settings="$(realpath "$here/../../.config/desktop-dictation/settings.json")"
+dest_settings="${XDG_CONFIG_HOME:-$HOME/.config}/desktop-dictation/settings.json"
+if [[ -f "$source_settings" && ! -e "$dest_settings" && ! -L "$dest_settings" ]]; then
+    install -d "$(dirname "$dest_settings")"
+    ln -s "$source_settings" "$dest_settings"
+fi
 systemctl --user daemon-reload
 systemctl --user enable "$unit"
 systemctl --user restart "$unit"

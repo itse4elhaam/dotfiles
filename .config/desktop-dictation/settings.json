@@ -1,0 +1,491 @@
+{
+  "speechCustomWords": [
+    {
+      "term": "TrueDevs",
+      "aliases": [
+        "true devs",
+        "Trudas",
+        "trudes",
+        "ProDevs",
+        "TrueDES",
+        "trudives",
+        "prudence",
+        "Trudeau's"
+      ]
+    },
+    {
+      "term": "draw.truedevs.tech",
+      "aliases": [
+        "draw.true devs.tech",
+        "draw.truders.tech",
+        "draw.trudes.tech",
+        "draw.trude.tech"
+      ]
+    },
+    {
+      "term": "T3 Code",
+      "aliases": [
+        "TC code",
+        "DC code",
+        "D3 code",
+        "TC Core",
+        "T34"
+      ]
+    },
+    {
+      "term": "Upwork",
+      "aliases": [
+        "upput",
+        "upfug",
+        "APWORK"
+      ]
+    },
+    {
+      "term": "Pizza Hut",
+      "aliases": [
+        "pizahut",
+        "Pezahut",
+        "Pizza Hart",
+        "Pizzahart",
+        "Pizza Hutter",
+        "Pizarut",
+        "Pizar"
+      ]
+    },
+    {
+      "term": "KFC Pakistan",
+      "aliases": [
+        "KFC Paksan",
+        "KFC Parkson"
+      ]
+    },
+    {
+      "term": "kfcpakistan.com",
+      "aliases": [
+        "ksparkson.com",
+        "kfcparkson.com",
+        "KFCPsan.com",
+        "kfcbaksan.com",
+        "kfcpakson.com",
+        "kfc pakistan.com"
+      ]
+    },
+    {
+      "term": "Samsu",
+      "aliases": [
+        "Sam Swinet",
+        "samskot I"
+      ]
+    },
+    {
+      "term": "samsu.ie",
+      "aliases": []
+    },
+    {
+      "term": "PeasyOS",
+      "aliases": [
+        "PZOS",
+        "pzos. com"
+      ]
+    },
+    {
+      "term": "Peploe's",
+      "aliases": [
+        "Peplos",
+        "Peplose",
+        "peplus.com"
+      ]
+    },
+    {
+      "term": "AnjomaZone",
+      "aliases": [
+        "NGO zone",
+        "umazone"
+      ]
+    },
+    {
+      "term": "All-in-1 Rentals",
+      "aliases": [
+        "Oliver Rentals",
+        "all in 1 rentals"
+      ]
+    },
+    {
+      "term": "boxes.dev",
+      "aliases": [
+        "boxer.dev",
+        "boxes.devs"
+      ]
+    },
+    {
+      "term": "SuperControl",
+      "aliases": [
+        "superchrome",
+        "super control"
+      ]
+    },
+    {
+      "term": "Elhaam",
+      "aliases": [
+        "Ilharm",
+        "Ilham",
+        "Elham",
+        "L-Harm"
+      ]
+    },
+    {
+      "term": "ElhaamThinks",
+      "aliases": [
+        "IlanThinks"
+      ]
+    },
+    {
+      "term": "Noman",
+      "aliases": [
+        "Naman",
+        "Numan",
+        "Numar",
+        "Noma's"
+      ]
+    },
+    {
+      "term": "Salman",
+      "aliases": [
+        "Siman",
+        "Saman"
+      ]
+    },
+    {
+      "term": "Talha",
+      "aliases": [
+        "Talaha",
+        "Putal Ha"
+      ]
+    },
+    {
+      "term": "Alex Hormozi",
+      "aliases": [
+        "Alex Ramosi",
+        "Alex Moji",
+        "Alex Romoji",
+        "Alex Romozi",
+        "Alex Mozi",
+        "Hormuzi",
+        "Horomozi",
+        "Alexander Murzi"
+      ]
+    },
+    {
+      "term": "Dwarkesh Patel",
+      "aliases": [
+        "Dvark Patel",
+        "Davarkeshotale",
+        "Dvarkesh"
+      ]
+    },
+    {
+      "term": "Andrej Karpathy",
+      "aliases": [
+        "Andrei Krapathi"
+      ]
+    },
+    {
+      "term": "Theo Browne",
+      "aliases": [
+        "Theo Brown"
+      ]
+    },
+    {
+      "term": "Matt Pocock",
+      "aliases": [
+        "Matt Pukov"
+      ]
+    },
+    {
+      "term": "David Rees",
+      "aliases": [
+        "David Reese",
+        "Dave Reese"
+      ]
+    },
+    {
+      "term": "Claude",
+      "aliases": [
+        "cload",
+        "claud"
+      ]
+    },
+    {
+      "term": "Claude Code",
+      "aliases": [
+        "cloud code"
+      ]
+    },
+    {
+      "term": "Opus 5.5",
+      "aliases": [
+        "purpose 5.5",
+        "AUPUS 5.5",
+        "Opus for 5.5"
+      ]
+    },
+    {
+      "term": "Gemini 4 Neon",
+      "aliases": [
+        "Gemini for Neon"
+      ]
+    },
+    {
+      "term": "GPT-6.1 Sol",
+      "aliases": [
+        "6.1 sole",
+        "6.1 soul",
+        "Soul 6.1",
+        "Sol 6.1"
+      ]
+    },
+    {
+      "term": "GPT-6.2 Sol",
+      "aliases": [
+        "6.2 soul",
+        "6.2 sole",
+        "Sol 6.2"
+      ]
+    },
+    {
+      "term": "Codex",
+      "aliases": [
+        "codec",
+        "codecs"
+      ]
+    },
+    {
+      "term": "Antigravity",
+      "aliases": [
+        "anti-gravity"
+      ]
+    },
+    {
+      "term": "ChatGPT",
+      "aliases": [
+        "CharGBT",
+        "ChatGBT",
+        "Chat gpt",
+        "Jargie"
+      ]
+    },
+    {
+      "term": "GoodNotes",
+      "aliases": [
+        "good notes"
+      ]
+    },
+    {
+      "term": "Postplan",
+      "aliases": [
+        "post plan"
+      ]
+    },
+    {
+      "term": "Omarchy",
+      "aliases": [
+        "Omach",
+        "Machi"
+      ]
+    },
+    {
+      "term": "tldraw",
+      "aliases": [
+        "TL draw"
+      ]
+    },
+    {
+      "term": "Excalidraw",
+      "aliases": [
+        "Excali Draw"
+      ]
+    },
+    {
+      "term": "Next.js",
+      "aliases": [
+        "Nexius"
+      ]
+    },
+    {
+      "term": "SQLite",
+      "aliases": [
+        "SQL light"
+      ]
+    },
+    {
+      "term": "Supabase",
+      "aliases": [
+        "Superbase"
+      ]
+    },
+    {
+      "term": "Atlassian",
+      "aliases": [
+        "Atlashian"
+      ]
+    },
+    {
+      "term": "NotebookLM",
+      "aliases": [
+        "notebook LLM"
+      ]
+    },
+    {
+      "term": "Ghostty",
+      "aliases": [
+        "ghosty"
+      ]
+    },
+    {
+      "term": "rclone",
+      "aliases": [
+        "our clone"
+      ]
+    },
+    {
+      "term": "Loom",
+      "aliases": []
+    },
+    {
+      "term": "subagent",
+      "aliases": [
+        "sub-vision",
+        "sub-baynet",
+        "sub-variant",
+        "sub-AID",
+        "subvisions"
+      ]
+    },
+    {
+      "term": "worktree",
+      "aliases": [
+        "work tree",
+        "work trees",
+        "workgree",
+        "worktrays"
+      ]
+    },
+    {
+      "term": "side-ship",
+      "aliases": [
+        "side shape",
+        "side shift",
+        "aside ship",
+        "sub shape",
+        "sideship"
+      ]
+    },
+    {
+      "term": "xhigh",
+      "aliases": [
+        "ex high",
+        "X hire"
+      ]
+    },
+    {
+      "term": "SaaS",
+      "aliases": [
+        "SAS"
+      ]
+    },
+    {
+      "term": "MCP",
+      "aliases": [
+        "MCV",
+        "MSP"
+      ]
+    },
+    {
+      "term": "ICP",
+      "aliases": [
+        "ICB",
+        "ICT"
+      ]
+    },
+    {
+      "term": "pre-CTA",
+      "aliases": [
+        "pre-CTS"
+      ]
+    },
+    {
+      "term": "CTA",
+      "aliases": [
+        "CTS"
+      ]
+    },
+    {
+      "term": "AEO",
+      "aliases": []
+    },
+    {
+      "term": "LLMs",
+      "aliases": [
+        "lms"
+      ]
+    },
+    {
+      "term": "dotfiles",
+      "aliases": [
+        "the.files"
+      ]
+    },
+    {
+      "term": "symlink",
+      "aliases": [
+        "simlink"
+      ]
+    },
+    {
+      "term": "chatbot",
+      "aliases": [
+        "chartboard"
+      ]
+    },
+    {
+      "term": "monorepo",
+      "aliases": [
+        "monorepal"
+      ]
+    },
+    {
+      "term": "agentic",
+      "aliases": [
+        "age and tick"
+      ]
+    },
+    {
+      "term": "TigerStyle",
+      "aliases": [
+        "Taika style"
+      ]
+    },
+    {
+      "term": "elhaam-review",
+      "aliases": [
+        "For harm review"
+      ]
+    },
+    {
+      "term": "grill-me-with-docs",
+      "aliases": [
+        "grill me with dogs"
+      ]
+    },
+    {
+      "term": "Obsidian notes",
+      "aliases": [
+        "obsidian nodes"
+      ]
+    },
+    {
+      "term": "eval",
+      "aliases": []
+    }
+  ]
+}
