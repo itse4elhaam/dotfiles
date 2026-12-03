@@ -19,7 +19,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo, PangoFc
 class Overlay(Gtk.Window):
     """A focus-free transcription card with a live waveform."""
 
-    def __init__(self, copy_text, paused_clients, resume_client):
+    def __init__(self, copy_text):
         super().__init__(type=Gtk.WindowType.POPUP)
         # Register the variable face for this process only.
         fontconfig = ctypes.CDLL("libfontconfig.so.1")
@@ -28,8 +28,6 @@ class Overlay(Gtk.Window):
         font = Path(__file__).with_name("fonts") / "Inter-latin-variable.ttf"
         if fontconfig.FcConfigAppFontAddFile(fontconfig.FcConfigGetCurrent(), os.fsencode(font)):
             PangoFc.FontMap.config_changed(PangoCairo.FontMap.get_default())
-        self.paused_clients = paused_clients
-        self.resume_client = resume_client
         self.copy_text = copy_text
         self.set_accept_focus(False)
         self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
@@ -67,11 +65,6 @@ class Overlay(Gtk.Window):
         head.pack_end(self.escape, False, False, 0)
         self.actions = Gtk.Box(spacing=6)
         self.actions.set_no_show_all(True)
-        self.resume = Gtk.Button.new_with_label("Resume")
-        self.resume.set_focus_on_click(False)
-        self.resume.set_tooltip_text("Allow clipboard reads and automatic paste in this application")
-        self.resume.connect("clicked", self.resume_paste)
-        self.actions.add(self.resume)
         for title, callback in (("History", self.open_history), ("Copy", self.copy_recovery), ("×", self.dismiss_recovery)):
             button = Gtk.Button.new_with_label(title)
             button.set_focus_on_click(False)
@@ -221,18 +214,18 @@ class Overlay(Gtk.Window):
         self.escape.hide()
         self.wave.hide()
 
-    def recover(self, text, incomplete=False, client=None, show=True, reason=None):
+    def recover(self, text, incomplete=False, show=True, reason=None):
         status = "Partial transcript" if incomplete else reason or "Ready to copy"
-        self.pending.append((text, status, client))
+        self.pending.append((text, status))
         if show:
             self.show_recovery()
 
-    def recover_confirmed(self, text, show, client=None, auto_close=False):
+    def recover_confirmed(self, text, show, auto_close=False):
         # A conversion acknowledges the shortcut, not insertion into a field.
         if self.confirmed_card is not None:
             self.pending = [card for card in self.pending if card is not self.confirmed_card]
-        self.confirmed_card = (text, "Sent to app", client)
-        if auto_close and client is None:
+        self.confirmed_card = (text, "Sent to app")
+        if auto_close:
             if show:
                 self.next_recovery()
             return
@@ -240,24 +233,9 @@ class Overlay(Gtk.Window):
         if show:
             self.show_recovery()
 
-    def late_read(self, client, show):
-        card = self.confirmed_card
-        if card and card[2] == client:
-            self.pending = [item for item in self.pending if item is not card]
-            self.confirmed_card = None
-            self.recover(card[0], client=client, show=show)
-        elif not self.pending or self.pending[-1][2] != client:
-            self.pending = [item for item in self.pending if item[0] is not None or item[2] != client]
-            self.pending.append((None, "Auto-paste paused", client))
-            if show:
-                self.show_recovery()
-
     def recall(self):
         if self.confirmed_card is not None and not self.pending:
             self.pending.append(self.confirmed_card)
-        represented = {client for _, _, client in self.pending}
-        self.pending.extend((None, "Auto-paste paused", client) for client in self.paused_clients
-                            if client not in represented)
         if self.pending:
             self.show_recovery(auto_hide=False)
         else:
@@ -265,15 +243,12 @@ class Overlay(Gtk.Window):
 
     def show_recovery(self, auto_hide=True):
         self.dismiss_on_release = False
-        text, status, client = self.pending[-1]
-        paused = client in self.paused_clients
+        text, status = self.pending[-1]
         self.serial += 1
         self.listening = False
         self.recovery = text
-        if text is not None and paused and status == "Ready to copy":
-            status = "Auto-paste paused"
         acknowledged = self.pending[-1] is self.confirmed_card
-        if text is not None and len(self.pending) > 1:
+        if len(self.pending) > 1:
             status += f" · {len(self.pending)} left"
         self.status.set_text(status)
         self.indicator.set_text("◇")
@@ -282,11 +257,9 @@ class Overlay(Gtk.Window):
         self.hint.hide()
         self.wave.hide()
         self.label.set_ellipsize(Pango.EllipsizeMode.END)
-        self.label.set_text(text if text is not None else
-                            f"Resume to paste in {self.paused_clients[client]}.")
-        self.copy_button.set_visible(text is not None)
+        self.label.set_text(text)
+        self.copy_button.set_visible(True)
         self.actions.show()
-        self.resume.set_visible(paused)
         self.show()
         self.set_opacity(1)
         self.clickable(True)
@@ -301,18 +274,6 @@ class Overlay(Gtk.Window):
                 self.next_recovery()
                 return False
             GLib.timeout_add(4000, tuck_away)
-
-    def resume_paste(self, *_):
-        client = self.pending[-1][2]
-        if client in self.paused_clients:
-            self.resume_client(client)
-            self.client_resumed(client)
-
-    def client_resumed(self, client):
-        showing = self.pending and self.pending[-1][2] == client and self.actions.get_visible()
-        self.pending = [card for card in self.pending if card[0] is not None or card[2] != client]
-        if showing:
-            self.next_recovery()
 
     def open_history(self, *_):
         script = Path(__file__).with_name("history.py")
@@ -331,10 +292,6 @@ class Overlay(Gtk.Window):
             self.pending.remove(card)
         if card is self.confirmed_card:
             self.confirmed_card = None
-        # Copy may itself expire an earlier paste and queue its transcript.
-        # Keep all transcript cards, then offer Resume for each paused app.
-        self.pending = [item for item in self.pending if item[0] is not None]
-        self.pending.extend((None, "Copied · ready in other apps", client) for client in self.paused_clients)
         self.next_recovery()
 
     def present_at(self, window, animate=True):

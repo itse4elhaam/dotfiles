@@ -57,11 +57,8 @@ class TextSelection:
         self.press_time = None
         self.allow_current_time = False
         self.saved = None
-        self.empty_restore_serial = None
         self.recipient = None
         self.other_clients = {}
-        # Processes whose delayed shortcut could read the selection we serve.
-        self.guarded_reads = set()
         self.restore = None
         self.text = ""
         self.time = 0
@@ -77,7 +74,7 @@ class TextSelection:
                 # One ClientIdValue: connection base, mask, byte length, PID.
                 if ids.count == 1 and list(ids.words[:3]) == [base, LOCAL_CLIENT_PID_MASK, 4] and len(ids.words) == 4:
                     pid = ids.words[3]
-                    # A paused paste can outlive the process. Include its Linux
+                    # A recorded paste gesture can outlive the process. Include its Linux
                     # start time (stat field 22; comm may contain parentheses).
                     stat = Path(f"/proc/{pid}/stat").read_bytes()
                     return ("process", pid, int(stat.rsplit(b")", 1)[1].split()[19]))
@@ -120,13 +117,12 @@ class TextSelection:
         if timestamp:
             self.gestures[timestamp] = self.recipient if self.allow_current_time else None
 
-    def copy(self, text, timestamp, paused_clients):
+    def copy(self, text, timestamp):
         self.replay = None
         self.window.set_selection_owner(self.atom, X.CurrentTime)
         self.saved = None
         self.text = text
         self.time = timestamp
-        self.guarded_reads = set(paused_clients)
         self.x.sync()
         return self.x.get_selection_owner(self.atom) == self.window and self.text == text
 
@@ -145,12 +141,12 @@ class TextSelection:
         # An unidentified second connection could belong to the target. Keep
         # the previous clipboard private until a distinct process is proven.
         unknown_reader = client[0] != "process" and (
-            self.restore is not None or bool(self.guarded_reads) or interrupted_client is not None)
+            self.restore is not None or interrupted_client is not None)
         if self.restore and not recipient and not unknown_reader:
             saved = self.other_clients
-        guard = client == interrupted_client or client in self.guarded_reads or unknown_reader
-        # Requests carrying an old V timestamp can arrive after restore,
-        # Copy or Resume. Only the most recent successful offer can replay.
+        guard = client == interrupted_client or unknown_reader
+        # Requests carrying an old V timestamp can arrive after restore or Copy.
+        # Only the most recent successful offer can replay.
         repeated = (request.time in self.gestures and not delivering
                     and (previous is None or previous == client or client[0] != "process"))
         value_text = self.text
@@ -208,7 +204,7 @@ class TextSelection:
             target=request.target, property=prop))
         self.x.flush()
 
-    def put_back(self, backup, late_client=None):
+    def put_back(self, backup):
         self.restore = None
         self.recipient = None
         self.other_clients = {}
@@ -219,9 +215,6 @@ class TextSelection:
         try:
             if self.x.get_selection_owner(self.atom) == self.window:
                 self._restore_owned(backup)
-                # Only our restored selection can receive this delayed request.
-                if backup.values and late_client is not None:
-                    self.guarded_reads.add(late_client)
             else:
                 self.saved = None
         finally:
@@ -234,7 +227,6 @@ class TextSelection:
         if self.saved:
             self.window.set_selection_owner(self.atom, X.CurrentTime)
         else:
-            self.empty_restore_serial = self.x.display.request_serial
             protocol_request.SetSelectionOwner(display=self.x.display, window=X.NONE,
                                       selection=self.atom, time=X.CurrentTime)
         self.x.flush()

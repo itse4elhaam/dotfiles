@@ -284,32 +284,31 @@ class AutoCloseVerificationTests(unittest.TestCase):
         stub = SimpleNamespace(
             pending=[],
             confirmed_card=None,
-            paused_clients={},
             recovery=None,
             status=status,
             copy_text=lambda text: calls.append(("copy", text)) or copy_result,
             next_recovery=lambda: calls.append(("next_recovery", None)),
-            show_recovery=lambda: calls.append(("show_recovery", None)),
+            show_recovery=lambda auto_hide=True: calls.append(("show_recovery", auto_hide)),
+            message=lambda text, duration: calls.append(("message", text, duration)),
         )
         return overlay.Overlay, stub, calls
 
     def test_verified_paste_auto_closes_while_preserving_recall(self):
         Overlay, stub, calls = self._make_overlay_stub()
-        Overlay.recover_confirmed(stub, "Hello world", show=True, client=None, auto_close=True)
+        Overlay.recover_confirmed(stub, "Hello world", show=True, auto_close=True)
         self.assertEqual(stub.pending, [])
-        self.assertEqual(stub.confirmed_card, ("Hello world", "Sent to app", None))
+        self.assertEqual(stub.confirmed_card, ("Hello world", "Sent to app"))
         self.assertEqual(calls, [("next_recovery", None)])
 
-    def test_paused_client_paste_does_not_auto_close(self):
+    def test_unverified_paste_keeps_card_visible_without_pausing(self):
         Overlay, stub, calls = self._make_overlay_stub()
-        client = ("process", 123, 456)
-        Overlay.recover_confirmed(stub, "Hello world", show=True, client=client, auto_close=True)
-        self.assertEqual(len(stub.pending), 1)
-        self.assertEqual(calls, [("show_recovery", None)])
+        Overlay.recover_confirmed(stub, "Hello world", show=True, auto_close=False)
+        self.assertEqual(stub.pending, [("Hello world", "Sent to app")])
+        self.assertEqual(calls, [("show_recovery", True)])
 
     def test_copy_only_closes_when_clipboard_is_verified(self):
         Overlay, stub, calls = self._make_overlay_stub(copy_result=False)
-        card = ("Important prompt", "Ready to copy", None)
+        card = ("Important prompt", "Ready to copy")
         stub.pending.append(card)
         stub.recovery = card[0]
         Overlay.copy_recovery(stub)
@@ -321,6 +320,30 @@ class AutoCloseVerificationTests(unittest.TestCase):
         Overlay.copy_recovery(stub)
         self.assertEqual(stub.pending, [])
         self.assertEqual(calls[-1], ("next_recovery", None))
+
+    def test_overlay_and_dictation_have_no_pause_or_resume_machinery(self):
+        import dictate
+        import overlay
+
+        for attr in ("late_read", "resume_paste", "client_resumed"):
+            self.assertFalse(hasattr(overlay.Overlay, attr), f"Unexpected Overlay.{attr}")
+        for attr in (
+            "hold_blocked",
+            "watch_guarded_windows",
+            "watch_resume_shortcut",
+            "replay_resume_shortcut",
+            "release_resume_shortcuts",
+            "resume_client",
+            "resume_from_card",
+        ):
+            self.assertFalse(hasattr(dictate.Dictation, attr), f"Unexpected Dictation.{attr}")
+
+        Overlay, stub, calls = self._make_overlay_stub()
+        Overlay.recover(stub, "Needs copy", show=True)
+        self.assertEqual(stub.pending, [("Needs copy", "Ready to copy")])
+        stub.pending.clear()
+        Overlay.recall(stub)
+        self.assertEqual(calls[-1], ("message", "No recent transcript", 1800))
 
     def test_retarget_updates_target_client_and_paste_keys_for_new_focus(self):
         import dictate
@@ -350,7 +373,6 @@ class AutoCloseVerificationTests(unittest.TestCase):
             lock_masks={0},
             focus=lambda: (200, 201),
             focus_inside=lambda active, focused: (active, focused) in ((100, 101), (200, 201)),
-            hold_blocked=lambda client: False,
             keyboard_available=lambda: True,
         )
         rec = SimpleNamespace(
@@ -369,6 +391,375 @@ class AutoCloseVerificationTests(unittest.TestCase):
         self.assertEqual(rec.app_name, "Ghostty")
         self.assertEqual(rec.paste_keys, (XK.XK_Control_L, XK.XK_Shift_L, XK.XK_v))
         self.assertIsNone(dictate.Dictation.paste_blocked_reason(app, rec, 0))
+
+
+class AlwaysAutoPasteTests(unittest.TestCase):
+    def _make_fake_x(self):
+        from Xlib import X, XK
+
+        atoms = {}
+        owner = {"clipboard": X.NONE}
+        sent_events = []
+        key_grabs = []
+        events_queue = []
+
+        def intern_atom(name):
+            return atoms.setdefault(name, 100 + len(atoms))
+
+        class FakeWindow:
+            def __init__(self, wid, wm_class=("google-chrome", "Google-chrome"), parent=None):
+                self.id = wid
+                self._wm_class = wm_class
+                self._parent = parent
+                self.props = {}
+                self.notified = []
+                self.event_mask = 0
+
+            def __resource__(self):
+                return self.id
+
+            __window__ = __drawable__ = __resource__
+
+            def create_window(self, *args, **kwargs):
+                return FakeWindow(9000, wm_class=(), parent=self)
+
+            def set_selection_owner(self, atom, ts):
+                owner["clipboard"] = self
+
+            def get_wm_class(self):
+                return self._wm_class
+
+            def change_attributes(self, event_mask=0, onerror=None):
+                self.event_mask = event_mask
+
+            def xinput_select_events(self, events):
+                pass
+
+            def query_pointer(self):
+                return SimpleNamespace(mask=0, child=0)
+
+            def query_tree(self):
+                return SimpleNamespace(parent=self._parent or self)
+
+            def grab_key(self, key, mask, *args, **kwargs):
+                key_grabs.append(("grab", self.id, key, mask))
+
+            def ungrab_key(self, key, mask, *args, **kwargs):
+                key_grabs.append(("ungrab", self.id, key, mask))
+
+            def send_event(self, ev, *args, **kwargs):
+                sent_events.append((self.id, ev))
+                self.notified.append(ev)
+
+            def change_property(self, prop, prop_type, bits, data, mode=None):
+                if mode == X.PropModeAppend and prop in self.props:
+                    prev_type, prev_bits, prev_data = self.props[prop]
+                    self.props[prop] = (prev_type, prev_bits, prev_data + data)
+                else:
+                    self.props[prop] = (prop_type, bits, data)
+
+        root = FakeWindow(1, wm_class=())
+        app_window = FakeWindow(200, wm_class=("google-chrome", "Google-chrome"), parent=root)
+        windows = {1: root, 200: app_window}
+        keymap = {
+            XK.XK_Control_L: 37,
+            XK.XK_Shift_L: 50,
+            XK.XK_v: 55,
+        }
+
+        class FakeDisplay:
+            def __init__(self):
+                self.display = SimpleNamespace(info=SimpleNamespace(resource_id_mask=0x1fffff))
+
+            def query_extension(self, name):
+                return None
+
+            def intern_atom(self, name):
+                return intern_atom(name)
+
+            def screen(self):
+                return SimpleNamespace(root=root)
+
+            def get_selection_owner(self, atom):
+                return owner["clipboard"]
+
+            def grab_server(self):
+                pass
+
+            def ungrab_server(self):
+                pass
+
+            def sync(self):
+                pass
+
+            def flush(self):
+                pass
+
+            def pending_events(self):
+                return len(events_queue)
+
+            def next_event(self):
+                return events_queue.pop(0)
+
+            def create_resource_object(self, kind, wid):
+                return windows.setdefault(wid, FakeWindow(wid, parent=root))
+
+            def keysym_to_keycode(self, sym):
+                return keymap.get(sym, 99)
+
+            def keycode_to_keysym(self, code, index):
+                for sym, kcode in keymap.items():
+                    if kcode == code:
+                        return sym
+                return 0
+
+        fake_x = FakeDisplay()
+        return fake_x, root, app_window, owner, sent_events, key_grabs, events_queue
+
+    def test_selection_put_back_and_copy_never_block_future_current_time_reads(self):
+        from selection import TextSelection
+        from Xlib import X
+
+        fake_x, _, app_window, owner, _, _, _ = self._make_fake_x()
+        sel = TextSelection(fake_x)
+        self.assertFalse(hasattr(sel, "guarded_reads"))
+
+        client = ("process", 4242, 999)
+        backup = SimpleNamespace(ready=True, values={sel.utf8: (sel.utf8, 8, b"Original")})
+        self.assertTrue(sel.claim("Dictated text", 1001, client, backup, lambda untagged: None))
+        sel.dispatch(1001)
+
+        # Simulate interruption/timeout restoring the previous clipboard.
+        sel.put_back(backup)
+        self.assertEqual(owner["clipboard"], sel.window)
+
+        # A stale request carrying the old paste timestamp is still refused.
+        stale_req = SimpleNamespace(
+            selection=sel.atom, target=sel.utf8, property=555, time=1001, requestor=app_window
+        )
+        sel.serve(stale_req, client=client)
+        self.assertEqual(app_window.notified[-1].property, X.NONE)
+
+        # A queued CurrentTime request in an interrupted batch is refused once.
+        queued_req = SimpleNamespace(
+            selection=sel.atom, target=sel.utf8, property=556, time=X.CurrentTime, requestor=app_window
+        )
+        sel.serve(queued_req, client=client, interrupted_client=client)
+        self.assertEqual(app_window.notified[-1].property, X.NONE)
+
+        # Immediately afterward, normal CurrentTime reads from the same client succeed.
+        fresh_req = SimpleNamespace(
+            selection=sel.atom, target=sel.utf8, property=557, time=X.CurrentTime, requestor=app_window
+        )
+        sel.serve(fresh_req, client=client)
+        self.assertEqual(app_window.notified[-1].property, 557)
+        self.assertEqual(app_window.props[557][2], b"Original")
+
+        # Explicit Copy serves the copied transcript immediately to the same client
+        # while still refusing old gesture timestamps.
+        self.assertTrue(sel.copy("Recovered text", 2002))
+        sel.serve(stale_req, client=client)
+        self.assertEqual(app_window.notified[-1].property, X.NONE)
+        copy_req = SimpleNamespace(
+            selection=sel.atom, target=sel.utf8, property=558, time=X.CurrentTime, requestor=app_window
+        )
+        sel.serve(copy_req, client=client)
+        self.assertEqual(app_window.notified[-1].property, 558)
+        self.assertEqual(app_window.props[558][2], b"Recovered text")
+
+    def test_timeout_navigation_and_delayed_read_never_pause_subsequent_auto_paste(self):
+        import dictate
+        from selection import TextSelection
+        from Xlib import X, XK
+
+        fake_x, root, app_window, owner, sent_events, _, events_queue = self._make_fake_x()
+        sel = TextSelection(fake_x)
+        client = ("process", 777, 12345)
+        sel.client_id = lambda wid: client
+
+        scheduled = []
+        overlay_events = []
+        history_events = []
+        fake_overlay = SimpleNamespace(
+            status=SimpleNamespace(set_text=lambda value: overlay_events.append(("status", value))),
+            get_window=lambda: object(),
+            message=lambda text, duration=None, status="Dictation": overlay_events.append(("message", status, text)),
+            recover=lambda text, incomplete=False, show=True, reason=None: overlay_events.append(
+                ("recover", text, reason)
+            ),
+            recover_confirmed=lambda text, show=True, auto_close=False: overlay_events.append(
+                ("confirmed", text, auto_close)
+            ),
+        )
+
+        app = object.__new__(dictate.Dictation)
+        app.x = fake_x
+        app.root = root
+        app.active_atom = fake_x.intern_atom("_NET_ACTIVE_WINDOW")
+        app.alt = 64
+        app.supers = {133}
+        app.controls = {37}
+        app.shifts = {50}
+        app.chord = {64, 133}
+        app.paste_modifiers = set()
+        app.paste_shift_states = set()
+        app.finish_manual_paste = None
+        app.overlay = fake_overlay
+        app.glow = SimpleNamespace(stop=lambda: None)
+        app.recording = None
+        app.idle_since = 0.0
+        app.pending_backup = None
+        app.paste_target = None
+        app.expire_pending = None
+        app.lock_generation = 0
+        app.hold_serial = 0
+        app.pending_read = None
+        app.paste_serial = 0
+        app.event_idle = None
+        app.replay_deadline = 0.0
+        app.selection = sel
+        app.clipboard_generation = 0
+        app.locked = False
+        app.lock_masks = {0}
+        app.v_key = 55
+        app.xi = 131
+        app.focus = lambda: (app_window.id, app_window.id)
+        app.focus_inside = lambda active, focused: active == app_window.id and focused == app_window.id
+        app.keyboard_available = lambda: True
+        app.watch_input = lambda mask: None
+        app.record_history = lambda text, app="", outcome="pasted": history_events.append((text, app, outcome))
+
+        def make_recording():
+            app.hold_serial += 1
+            backup = SimpleNamespace(ready=True, values={sel.utf8: (sel.utf8, 8, b"Original")})
+            owner["clipboard"] = sel.window
+            sel.saved = backup.values
+            rec = SimpleNamespace(
+                cancelled=False,
+                released=time.monotonic() - 0.1,
+                unsafe=False,
+                target=(app_window.id, app_window.id),
+                client=client,
+                app_name="Google-chrome",
+                paste_keys=(XK.XK_Control_L, XK.XK_v),
+                clipboard_generation=app.clipboard_generation,
+                clipboard_owner=sel.window,
+                backup=backup,
+                close=lambda: None,
+            )
+            app.recording = rec
+            return rec
+
+        timestamps = iter([1000, 2000, 3000, 4000, 5000])
+        fake_glib = SimpleNamespace(
+            timeout_add=lambda ms, fn, *args: scheduled.append((ms, fn, args)) or len(scheduled),
+            idle_add=lambda fn, *args: scheduled.append((0, fn, args)) or len(scheduled),
+            source_remove=lambda sid: None,
+        )
+
+        with patch.object(dictate, "GLib", fake_glib), \
+                patch.object(dictate.GdkX11, "x11_get_server_time", lambda _win: next(timestamps)), \
+                patch.object(dictate.time, "sleep", lambda _s: None):
+            def paste_key_count():
+                return sum(1 for _, ev in sent_events if ev.type in (X.KeyPress, X.KeyRelease))
+
+            # 1) Unread timeout: app never reads paste -> recovery card, NOT paused.
+            make_recording()
+            app.commit("First dictation")
+            self.assertEqual(app.paste_serial, 1)
+            self.assertEqual(paste_key_count(), 2)
+            # Simulate an expired queued CurrentTime read arriving after deadline.
+            app.replay_deadline = time.monotonic() - 1.0
+            expired_req = SimpleNamespace(
+                type=X.SelectionRequest,
+                selection=sel.atom,
+                target=sel.utf8,
+                property=701,
+                time=X.CurrentTime,
+                requestor=app_window,
+            )
+            events_queue.append(expired_req)
+            app.events()
+            self.assertEqual(app_window.notified[-1].property, X.NONE)
+            self.assertIsNone(app.pending_backup)
+            self.assertEqual(overlay_events[-1], ("recover", "First dictation", "App didn’t read the paste"))
+
+            # 2) Immediately dictate again in the SAME app: must still auto-paste!
+            make_recording()
+            app.commit("Second dictation")
+            self.assertEqual(app.paste_serial, 2)
+            self.assertEqual(paste_key_count(), 4)
+            # App reads untagged (like Chrome), user presses Enter (navigation), quiet timer fires.
+            read_req = SimpleNamespace(
+                type=X.SelectionRequest,
+                selection=sel.atom,
+                target=sel.utf8,
+                property=702,
+                time=X.CurrentTime,
+                requestor=app_window,
+            )
+            events_queue.append(read_req)
+            app.events()
+            self.assertEqual(app_window.props[702][2], b"Second dictation")
+            app.pending_read = "navigation"
+            _, settle_fn, settle_args = scheduled[-1]
+            settle_fn(*settle_args)
+            self.assertIsNone(app.pending_backup)
+            self.assertEqual(overlay_events[-1], ("confirmed", "Second dictation", False))
+
+            # 3) Immediately dictate a third time after navigation: must still auto-paste!
+            make_recording()
+            app.commit("Third dictation")
+            self.assertEqual(app.paste_serial, 3)
+            # App reads untagged, user types, then app sends a delayed read -> interrupted once.
+            read_req2 = SimpleNamespace(
+                type=X.SelectionRequest,
+                selection=sel.atom,
+                target=sel.utf8,
+                property=703,
+                time=X.CurrentTime,
+                requestor=app_window,
+            )
+            events_queue.append(read_req2)
+            app.events()
+            app.pending_read = "typing"
+            delayed_req = SimpleNamespace(
+                type=X.SelectionRequest,
+                selection=sel.atom,
+                target=sel.utf8,
+                property=704,
+                time=X.CurrentTime,
+                requestor=app_window,
+            )
+            events_queue.append(delayed_req)
+            app.events()
+            self.assertEqual(app_window.notified[-1].property, X.NONE)
+            self.assertEqual(overlay_events[-1], ("recover", "Third dictation", None))
+
+            # 4) Immediately dictate a fourth time after delayed-read interruption:
+            # must still auto-paste and auto-close cleanly on verified paste!
+            make_recording()
+            app.commit("Fourth dictation")
+            self.assertEqual(app.paste_serial, 4)
+            tagged_req = SimpleNamespace(
+                type=X.SelectionRequest,
+                selection=sel.atom,
+                target=sel.utf8,
+                property=705,
+                time=sel.press_time,
+                requestor=app_window,
+            )
+            events_queue.append(tagged_req)
+            app.events()
+            self.assertEqual(app_window.props[705][2], b"Fourth dictation")
+            _, settle_fn, settle_args = scheduled[-1]
+            settle_fn(*settle_args)
+            self.assertIsNone(app.pending_backup)
+            self.assertEqual(overlay_events[-1], ("confirmed", "Fourth dictation", True))
+            self.assertEqual(
+                [outcome for _, _, outcome in history_events],
+                ["recovery", "pasted", "recovery", "pasted"],
+            )
 
 
 if __name__ == "__main__":
