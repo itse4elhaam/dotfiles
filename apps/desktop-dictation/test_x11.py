@@ -374,7 +374,6 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
                         until(correct_edits)
                     except AssertionError as exc:
                         raise AssertionError(f"Editing and plain-text paste: {title()!r}") from exc
-                    assert not app.paused_clients
                     keys("key", "Tab")
                     until(lambda: " focus=next" in title())
             assert app.pending_read == "untagged"
@@ -384,7 +383,6 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
             keys("key", "Left", "ctrl+a", "ctrl+v")
             expected.append(["next", "insertFromPaste", "Original text"])
             until(correct_edits)
-            assert not app.paused_clients
             # Tab within the page after a confirmed DOM insertion. Chrome
             # receives all navigation keys, then a user paste after quiet.
             keys("key", "ctrl+a", "Delete")
@@ -409,7 +407,6 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
                 until(correct_edits)
             except AssertionError as exc:
                 raise AssertionError(f"Navigation and user paste: {title()!r}") from exc
-            assert not app.paused_clients
             until(lambda: app.pending_backup is None)
             assert app.clipboard.wait_for_text() == "Original text"
             keys("key", "Tab", "Tab")
@@ -421,7 +418,7 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
                     until(lambda: app.recording is not None and bool(app.recording.last_partial))
                     # A hold begun before quiet inherits the outstanding backup.
                     assert app.recording.backup is previous_backup, (
-                        app.pending_read, app.navigation_guards, app.paused_clients, app.recording.unsafe)
+                        app.pending_read, app.recording.unsafe)
                 else:
                     hold("Super_L", "Alt_L")
                 if real:
@@ -434,8 +431,8 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
                 try:
                     until(correct_edits)
                 except AssertionError as exc:
-                    raise AssertionError((number, title(), app.overlay.status.get_text(), app.navigation_guards,
-                                          app.paused_clients, app.hold_serial, app.overlay.pending)) from exc
+                    raise AssertionError((number, title(), app.overlay.status.get_text(),
+                                          app.hold_serial, app.overlay.pending)) from exc
                 assert app.pending_read == "untagged" and app.focus()[0] == browser.id
                 if number < 2:
                     previous_backup = app.pending_backup
@@ -446,10 +443,8 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
                         keys("key", "Return")
                     expected.append(["chat", "submit", sentence])
                     until(correct_edits)
-                    if number == 1:
-                        until(lambda: bool(app.navigation_guards))
             until(lambda: app.pending_backup is None)
-            assert app.navigation_guards and app.clipboard.wait_for_text() == "Original text"
+            assert app.clipboard.wait_for_text() == "Original text"
             print("Chrome chat submitted twice and inserted three successive messages", flush=True)
             other_page = directory / "chat-window.html"
             other_page.write_text("""<title>Second chat fixture</title><input autofocus>
@@ -486,9 +481,8 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
                 target.set_input_focus(X.RevertToParent, X.CurrentTime)
                 x.sync()
             activate(browser)
-            until(lambda: browser.id in app.resume_grabs)
             hold("Super_L", "Alt_L")
-            assert app.recording.client in app.navigation_guards and app.recording.target[0] == browser.id
+            assert app.recording.target[0] == browser.id
             if real:
                 until(lambda: time.monotonic() - app.recording.started >= 2)
             keys("keyup", "Alt_L", "keyup", "Super_L")
@@ -522,13 +516,9 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
                 assert app.overlay.status.get_text().startswith("Sent to app")
                 assert json.JSONDecoder().raw_decode(title(second_browser))[0] == second_edits
                 print("Immediate Chrome window switch after Enter inserted exactly once", flush=True)
-                # The last delivery was in A. A manual paste back in B must
-                # still resume its normal clipboard, even after a declined offer.
+                # Manual paste back in B works directly, even after a declined offer.
                 browser = second_browser
                 activate(browser)
-                # A new hold probes Chrome's shortcuts before claiming the
-                # selection. A declined claim must preserve the older guard's
-                # manual Ctrl+V, even when both use this same window.
                 from unittest.mock import patch
                 serial = app.paste_serial
                 with patch("selection.MAX_GESTURES", 0):
@@ -539,7 +529,6 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
                 keys("key", "ctrl+a", "ctrl+v")
                 second_edits.append(["insertFromPaste", "Original text", True])
                 until(renderer_logged)
-                assert not app.paused_clients
                 audio.with_suffix(".txt").write_text("After manual paste.")
                 keys("key", "ctrl+a")
                 hold("Super_L", "Alt_L")
@@ -549,14 +538,13 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
                 keys("key", "Return")
                 second_edits.append(["submit", "After manual paste.", True])
                 until(renderer_logged)
-                until(lambda: bool(app.navigation_guards) and app.pending_backup is None)
+                until(lambda: app.pending_backup is None)
                 app.lock_changed(None, None, "ActiveChanged", GLib.Variant("(b)", (True,)))
-                assert not app.resume_grabs and not app.overlay.get_visible()
+                assert not app.overlay.get_visible()
                 app.lock_changed(None, None, "ActiveChanged", GLib.Variant("(b)", (False,)))
                 keys("key", "ctrl+v")
                 second_edits.append(["insertFromPaste", "Original text", True])
                 until(renderer_logged)
-                assert not app.paused_clients
                 keys("key", "ctrl+a")
                 audio.with_suffix(".txt").write_text("After unlock.")
                 hold("Super_L", "Alt_L")
@@ -871,22 +859,6 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
         entry.stop_emission_by_name("paste-clipboard")
         delayed.append((entry, Gtk.get_current_event_time()))
 
-    def native_paste_refused(entry):
-        # GTK tries UTF8_STRING, COMPOUND_TEXT, then STRING. Wait until the
-        # terminal response is on the wire before allowing Copy or Resume.
-        serve = app.selection.serve
-        targets = []
-        def observe(request, **kwargs):
-            serve(request, **kwargs)
-            targets.append(request.target)
-        app.selection.serve = observe
-        try:
-            entry.emit("paste-clipboard")
-            until(lambda: Xatom.STRING in targets)
-            assert utf8 in targets and x.intern_atom("COMPOUND_TEXT") in targets
-        finally:
-            app.selection.serve = serve
-
     handler = first.connect("paste-clipboard", defer_paste)
     hold("Alt_L", "Super_L")
     keys("keyup", "Alt_L", "keyup", "Super_L")
@@ -937,7 +909,6 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     keys("key", "Tab")
     until(lambda: window.get_focus() is second)
     secondary_read(None, key_time)
-    assert not app.paused_clients
     assert app.clipboard.wait_for_text() == "Newer clipboard"
     first.grab_focus()
     assert app.overlay.recovery == text
@@ -967,7 +938,7 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
             until(lambda: app.selection.replay is None)
         x.sync()
         secondary_read(None, stamp)
-        assert not app.paused_clients and app.overlay.recovery == text
+        assert app.overlay.recovery == text
         assert not app.root.get_attributes().your_event_mask
         app.overlay.dismiss_recovery()
 
@@ -1001,8 +972,8 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     wake = time.monotonic() + .21
     until(lambda: time.monotonic() >= wake)
     entry.set_text(secondary_read(text.encode(), X.CurrentTime).decode())
-    until(lambda: app.pending_backup is None and app.overlay.recovery == text)
-    assert entry.get_text() == text and not app.paused_clients
+    until(lambda: app.pending_backup is None)
+    assert entry.get_text() == text
     secondary_read(text.encode(), current_gesture)
     xres = app.selection.xres
     app.selection.xres = None
@@ -1015,11 +986,10 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     # the gesture. Both events await dispatch on the selection connection.
     secondary_read(None, current_gesture, queued_input=lambda: keys("click", "1"))
     first.grab_focus()
-    assert not app.paused_clients
     app.overlay.dismiss_recovery()
 
-    # Typing ends a quiet offer without replay. If the editor still wants
-    # data after the key, protect the field through all its fallback reads.
+    # Typing ends a quiet offer without replay. If a delayed read arrives
+    # after the key, refuse that batch and recover without pausing the app.
     for delayed_read in (False, True):
         handler = first.connect("paste-clipboard", defer_paste)
         hold("Alt_L", "Super_L")
@@ -1031,14 +1001,12 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
         entry.set_position(-1)
         if delayed_read:
             secondary_read(None, X.CurrentTime, queued_input=lambda: keys("key", "x"))
-            secondary_read(None, X.CurrentTime)
             other_read(b"CurrentTime sentinel")
-            assert app.overlay.resume.get_visible()
-            app.overlay.resume.clicked()
+            assert app.overlay.recovery == text and app.overlay.status.get_text() == "Ready to copy"
+            secondary_read(b"CurrentTime sentinel", X.CurrentTime)
         else:
             keys("key", "x")
             until(lambda: app.pending_backup is None)
-            assert not app.paused_clients
             secondary_read(b"CurrentTime sentinel", X.CurrentTime)
         assert entry.get_text() == text + "x"
         secondary_read(None, stamp)
@@ -1075,15 +1043,13 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
         if source == "other app":
             until(lambda: first.get_text() == "CurrentTime sentinel")
             assert recipient.get_full_property(prop, utf8).value == b"CurrentTime sentinel"
-            assert not app.paused_clients
         else:
-            secondary_read(None, X.CurrentTime)
-            assert first.get_text() == "" and app.overlay.resume.get_visible()
-            app.overlay.resume.clicked()
+            assert app.overlay.recovery == text and app.overlay.status.get_text() == "Ready to copy"
+            secondary_read(b"CurrentTime sentinel", X.CurrentTime)
         app.overlay.dismiss_recovery()
 
-    # An editor may still be negotiating at the hard timeout. Its next
-    # untagged conversion must not paste the restored clipboard into the field.
+    # An editor still negotiating at the hard timeout falls back to Copy
+    # recovery and restores the clipboard without pausing the app.
     handler = first.connect("paste-clipboard", defer_paste)
     hold("Alt_L", "Super_L")
     keys("keyup", "Alt_L", "keyup", "Super_L")
@@ -1104,15 +1070,13 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
         wake = time.monotonic() + .12
         until(lambda: app.pending_backup is None or time.monotonic() >= wake)
     assert app.pending_backup is None
-    secondary_read(None, X.CurrentTime)
     other_read(b"CurrentTime sentinel")
-    assert app.overlay.recovery == text and app.overlay.resume.get_visible()
-    app.overlay.resume.clicked()
+    assert app.overlay.recovery == text and app.overlay.status.get_text() == "Ready to copy"
     secondary_read(b"CurrentTime sentinel", X.CurrentTime)
     app.overlay.dismiss_recovery()
 
     # The request reaches X before the cutoff but the dictation event loop
-    # can't answer until afterward. Check both an unread and an active offer.
+    # can't answer until afterward. Refuse that expired batch without pausing.
     for already_read in (False, True):
         handler = first.connect("paste-clipboard", defer_paste)
         hold("Alt_L", "Super_L")
@@ -1125,13 +1089,13 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
         def past_deadline():
             time.sleep(max(0, app.replay_deadline - time.monotonic()) + .025)
         secondary_read(None, X.CurrentTime, queued_input=past_deadline)
-        assert app.overlay.resume.get_visible() and app.overlay.recovery == text
+        assert app.overlay.recovery == text
         other_read(b"CurrentTime sentinel")
-        app.overlay.resume.clicked()
+        secondary_read(b"CurrentTime sentinel", X.CurrentTime)
         app.overlay.dismiss_recovery()
 
     # A key after dispatch but before the application's first read can
-    # change the field. Keep the transcript for recovery in this case.
+    # change the field. Keep the transcript for recovery without pausing.
     handler = first.connect("paste-clipboard", defer_paste)
     hold("Alt_L", "Super_L")
     keys("keyup", "Alt_L", "keyup", "Super_L")
@@ -1139,23 +1103,27 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     first.disconnect(handler)
     delayed.pop()
     secondary_read(None, X.CurrentTime, queued_input=lambda: keys("key", "Right"))
-    until(lambda: app.overlay.resume.is_visible() and app.pending_backup is None)
+    until(lambda: app.overlay.recovery == text and app.pending_backup is None)
+    assert app.overlay.status.get_text() == "Ready to copy"
     app.overlay.dismiss_recovery()
     assert not app.overlay.get_visible()
-    os.kill(os.getpid(), signal.SIGUSR1)  # Last Dictation launcher
-    until(lambda: app.overlay.resume.get_mapped())
-    assert app.overlay.status.get_text() == "Auto-paste paused"
-    assert next(iter(app.paused_clients.values())) in app.overlay.label.get_text()
-    assert not app.overlay.copy_button.get_visible()
-    secondary_read(None, X.CurrentTime)
-    app.show_last()
-    assert len(app.overlay.pending) == 1
-    app.overlay.resume.clicked()
     secondary_read(b"CurrentTime sentinel", X.CurrentTime)
-    assert not app.paused_clients and not app.overlay.get_visible()
 
-    # The first CurrentTime conversion can precede GTK's actual insertion.
-    # Tab changes the focused entry without changing the X11 target window.
+    # Navigation during an untagged settle restores the clipboard cleanly
+    # and never grabs Ctrl+V or pauses subsequent auto-pastes.
+    target_window = x.create_resource_object("window", xid)
+
+    def paste_key_available():
+        conflict = error.CatchError(error.BadAccess)
+        target_window.grab_key(app.v_key, X.ControlMask, False, X.GrabModeAsync, X.GrabModeAsync,
+                               onerror=conflict)
+        x.sync()
+        if conflict.get_error():
+            return False
+        target_window.ungrab_key(app.v_key, X.ControlMask)
+        x.sync()
+        return True
+
     for clipboard_kind, queued_read in product(("text", "no owner", "image", "empty text"), (True, False)):
         app.clipboard.set_text("Newer clipboard", -1)
         if clipboard_kind == "image":
@@ -1177,67 +1145,30 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
         assert app.pending_backup is not None
         assert not app.overlay.status.get_text().startswith("Sent")
         if not queued_read:
-            # No follow-up read before the quiet timer. GTK's real paste
-            # handler below first asks for data after focus and restoration.
             keys("key", "Tab")
         else:
             secondary_read(None, X.CurrentTime, app.selection.targets, queued_input=lambda: keys("key", "Tab"))
         until(lambda: second.has_focus() and app.pending_backup is None)
-        keep = "KEEP THIS SELECTION"
-        second.set_text(keep)
-        second.select_region(0, -1)
-        if clipboard_kind == "no owner":
-            second.emit("paste-clipboard")
-            # The X server answers GTK directly when there is no owner.
-            until_time = time.monotonic() + .15
-            until(lambda: time.monotonic() >= until_time)
-        elif clipboard_kind == "text" and not queued_read:
-            serial = app.paste_serial
-            hold("Alt_L", "Super_L")
-            native_paste_refused(second)
-            keys("keyup", "Super_L", "keyup", "Alt_L")
-            until(lambda: app.recording is None)
-            assert app.paste_serial == serial and app.overlay.recovery == text
-            app.overlay.dismiss_recovery()
-        else:
-            native_paste_refused(second)
-        if clipboard_kind == "text":
-            # A queued conversion before the physical V cannot be attributed
-            # to this new paste, even when our passive grab catches the V.
-            secondary_read(None, X.CurrentTime, queued_input=lambda: keys("key", "ctrl+v"))
-            secondary_read(None, X.CurrentTime)
-        assert second.get_text() == keep and second.get_selection_bounds() == (0, len(keep))
-        status = "Sent to app" if not queued_read and clipboard_kind == "no owner" else "Auto-paste paused"
+        assert paste_key_available()
+        status = "Ready to copy" if queued_read else "Sent to app"
         assert app.overlay.status.get_text().startswith(status)
-        assert app.overlay.resume.is_visible() and app.overlay.recovery == text
+        assert app.overlay.recovery == text
         assert len(app.overlay.pending) == cards_before + 1
         if clipboard_kind == "no owner":
             assert not app.x.get_selection_owner(app.selection.atom)
         elif clipboard_kind == "image":
             png_atom = x.intern_atom("image/png")
-            secondary_read(None, X.CurrentTime, app.selection.targets)
-            secondary_read(None, X.CurrentTime, png_atom)
-            assert not app.clipboard.wait_is_image_available()
-            assert app.clipboard.wait_for_image() is None
             other_read(backup.values[png_atom][2], "image/png", png_atom)
+            assert app.clipboard.wait_for_image().get_pixels() == pixels.get_pixels()
         else:
             other_read(b"Newer clipboard" if clipboard_kind == "text" else b"")
-        if clipboard_kind in ("image", "empty text"):
-            app.overlay.resume.clicked()
-            if clipboard_kind == "image":
-                assert app.clipboard.wait_for_image().get_pixels() == pixels.get_pixels()
-            else:
-                secondary_read(b"", X.CurrentTime)
-            app.overlay.copy_recovery()
-        else:
-            app.overlay.copy_recovery()
-            other_read(text.encode())
-            secondary_read(None, X.CurrentTime)
-            app.overlay.resume.clicked()
+        app.overlay.copy_recovery()
+        other_read(text.encode())
+        second.set_text("")
         keys("key", "ctrl+v")
         until(lambda: second.get_text() == text)
         second.set_text("")
-        assert not app.paused_clients and len(app.overlay.pending) == cards_before
+        assert len(app.overlay.pending) == cards_before
 
     for gesture, queued_read in product((("click", "1"), ("key", "alt+Tab")), (False, True)):
         first.grab_focus()
@@ -1259,87 +1190,14 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
         else:
             switch_window()
         until(lambda: app.pending_backup is None)
-        client = app.selection.client_id(xid)
-        assert client in app.paused_clients
-        assert (client in app.navigation_guards) == (not queued_read), gesture
-        secondary_read(None, X.CurrentTime)
-        assert client not in app.navigation_guards and app.overlay.recovery == text
-        app.overlay.resume.clicked()
+        assert app.overlay.recovery == text
+        assert paste_key_available()
         app.overlay.dismiss_recovery()
         x.create_resource_object("window", xid).set_input_focus(X.RevertToParent, X.CurrentTime)
         x.sync()
 
-    # A passive synchronous grab can delay a real Ctrl+V even when there
-    # is no longer a dictation clipboard to protect. Check the X server's
-    # actual grab table from the fixture's independent connection.
-    target_window = x.create_resource_object("window", xid)
-
-    def paste_key_available():
-        conflict = error.CatchError(error.BadAccess)
-        target_window.grab_key(app.v_key, X.ControlMask, False, X.GrabModeAsync, X.GrabModeAsync,
-                               onerror=conflict)
-        x.sync()
-        if conflict.get_error():
-            return False
-        target_window.ungrab_key(app.v_key, X.ControlMask)
-        x.sync()
-        return True
-
-    for takeover in ("new copy", "new copy after empty backup", "clear", "lock"):
-        app.clipboard.set_text("Before navigation", -1)
-        if takeover == "new copy after empty backup":
-            app.clipboard.clear()
-            until(lambda: not app.x.get_selection_owner(app.selection.atom))
-        first.grab_focus()
-        handler = first.connect("paste-clipboard", defer_paste)
-        hold("Super_L", "Alt_L")
-        keys("keyup", "Alt_L", "keyup", "Super_L")
-        until(lambda: bool(delayed))
-        first.disconnect(handler)
-        delayed.pop()
-        secondary_read(text.encode(), X.CurrentTime)
-        keys("key", "Tab")
-        until(lambda: second.has_focus() and app.pending_backup is None)
-        app.x.sync()
-        assert not paste_key_available(), takeover
-        if takeover == "clear":
-            from Xlib.protocol import request
-            request.SetSelectionOwner(display=x.display, window=X.NONE, selection=app.selection.atom,
-                                      time=X.CurrentTime)
-            x.sync()
-            app.events()
-        elif takeover != "lock":
-            generation = app.clipboard_generation
-            app.clipboard.set_text("Fresh copy", -1)
-            until(lambda: app.clipboard_generation > generation)
-        else:
-            app.lock_changed(None, None, "ActiveChanged", GLib.Variant("(b)", (True,)))
-        app.x.sync()
-        assert paste_key_available(), takeover
-        if app.locked:
-            secondary_read(None, X.CurrentTime)
-            assert not app.overlay.get_visible() and not app.overlay.pending
-            app.lock_changed(None, None, "ActiveChanged", GLib.Variant("(b)", (False,)))
-            assert not app.overlay.get_visible() and not app.overlay.pending
-            secondary_read(None, X.CurrentTime)
-            assert app.overlay.resume.get_mapped() and app.overlay.recovery is None
-            assert not app.overlay.copy_button.get_visible()
-            app.overlay.recover_confirmed("Other app transcript", show=True)
-            unrelated = app.overlay.confirmed_card
-            secondary_read(None, X.CurrentTime)
-            assert app.overlay.recovery is None and app.overlay.resume.get_mapped()
-            assert app.overlay.confirmed_card is unrelated and unrelated in app.overlay.pending
-        elif takeover != "clear":
-            second.set_text("")
-            keys("key", "ctrl+v")
-            until(lambda: second.get_text() == "Fresh copy")
-        for client in list(app.paused_clients):
-            app.resume_client(client)
-        app.overlay.clear_recoveries()
-        second.set_text("")
-
-    # Both fields belong to one X client. A late reader from the first
-    # field must never consume the second transcript when the first expires.
+    # An unread timeout offers Copy recovery without pausing the app: the
+    # next dictation into the same app still auto-pastes cleanly.
     first.grab_focus()
     ignored = first.connect("paste-clipboard", defer_paste)
     generation = app.clipboard_generation
@@ -1353,7 +1211,7 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     assert app.overlay.get_mapped() and app.overlay.status.get_text() == "Waiting for app"
     assert app.overlay.label.get_text() == "Ignored transcript"
     assert not app.overlay.actions.get_visible()
-    # TARGETS alone must still expire to Copy/Resume recovery.
+    # TARGETS alone must still expire to Copy recovery.
     secondary_read(offered, X.CurrentTime, app.selection.targets)
     assert app.selection.replay is None
     # The same GTK process reads outside the shortcut handler. It must
@@ -1363,48 +1221,27 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     until(lambda: bool(ordinary))
     assert ordinary == [None] and app.pending_backup is not None
     other_read(b"Original before two holds")
-    until(lambda: app.pending_backup is None and app.overlay.resume.is_visible())
+    until(lambda: app.pending_backup is None and app.overlay.recovery == "Ignored transcript")
     assert app.overlay.status.get_text().startswith("App didn’t read the paste")
-    assert app.overlay.copy_button.get_mapped() and app.overlay.recovery == "Ignored transcript"
+    assert app.overlay.copy_button.get_mapped()
+    # Copy works immediately without any Resume step, while keeping stale timestamp tombstones.
+    entry, key_time = delayed.pop()
+    app.overlay.copy_recovery()
+    other_read(b"Ignored transcript")
+    secondary_read(None, key_time)
     second.grab_focus()
+    second.set_text("")
+    keys("key", "ctrl+v")
+    until(lambda: second.get_text() == "Ignored transcript")
+    # Next hold in the same app auto-pastes normally despite the prior timeout.
+    second.set_text("")
     audio.with_suffix(".txt").write_text("Second transcript")
     hold("Super_L", "Alt_L")
     keys("keyup", "Alt_L", "keyup", "Super_L")
-    until(lambda: app.pending_backup is None and app.overlay.recovery == "Second transcript")
-    assert app.overlay.resume.is_visible()
-    # A hold started *after* expiry also uses Copy, even when another field
-    # in the same client still has a deferred paste request.
-    audio.with_suffix(".txt").write_text("Third transcript")
-    hold("Alt_L", "Super_L")
-    keys("keyup", "Super_L", "keyup", "Alt_L")
-    until(lambda: app.overlay.recovery == "Third transcript")
-    first.set_text("")
-    app.overlay.dismiss_recovery()
-    assert app.overlay.recovery == "Second transcript"
-    app.overlay.copy_recovery()
-    other_read(b"Second transcript")
-    secondary_read(None, X.CurrentTime)
-    secondary_read(None, X.CurrentTime)
-    entry, key_time = delayed.pop()
-    secondary_read(None, key_time)
-    # A toolkit that cached the unavailable formats must be told to query
-    # again when Resume makes the copied text readable.
-    previous_time = app.selection.time
-    changes = []
-    listener = app.clipboard.connect("owner-change", lambda _, event: changes.append(event.selection_time))
-    app.overlay.resume.clicked()
-    until(lambda: app.selection.time != previous_time and app.selection.time in changes)
-    app.clipboard.disconnect(listener)
-    secondary_read(None, key_time)
-    assert not first.get_text() and not second.get_text()
-    keys("key", "ctrl+v")
-    until(lambda: second.get_text() == "Second transcript")
+    until(lambda: second.get_text() == "Second transcript" and app.pending_backup is None)
     second.set_text("")
-    assert app.overlay.recovery == "Ignored transcript"
-    assert not app.overlay.resume.get_visible() and not app.paused_clients
-    app.overlay.dismiss_recovery()
     # A fresh copy before expiry belongs to the external owner. When a later
-    # paste targets another X client, the paused client can still read its copy.
+    # paste targets another X client, the first client can still read its copy.
     first.grab_focus()
     handler = first.connect("paste-clipboard", defer_paste)
     hold("Super_L", "Alt_L")
@@ -1417,7 +1254,7 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
         Gdk.Display.get_default().sync()
     secondary_read(None, delayed[-1][1], queued_input=replace_selection)
     until(lambda: app.clipboard_generation > generation)
-    until(lambda: app.pending_backup is None and app.overlay.resume.is_visible())
+    until(lambda: app.pending_backup is None and app.overlay.recovery == "Second transcript")
 
     x.screen().root.change_property(app.active_atom, Xatom.WINDOW, 32, [recipient.id])
     recipient.set_input_focus(X.RevertToParent, X.CurrentTime)
@@ -1431,7 +1268,6 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     other_read(b"Other client transcript", "key-time")
     until(lambda: app.pending_backup is None)
     assert app.clipboard.wait_for_text() == "Copied during pending paste"
-    assert app.overlay.recovery == "Other client transcript"
     app.overlay.dismiss_recovery()
     x.screen().root.change_property(app.active_atom, Xatom.WINDOW, 32, [xid])
     x.create_resource_object("window", xid).set_input_focus(X.RevertToParent, X.CurrentTime)
@@ -1443,10 +1279,7 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     finally:
         app.selection.xres = xres
     x.sync()
-    until(lambda: app.overlay.recovery is not None)
-    app.overlay.resume.clicked()
-    assert not app.paused_clients
-    app.overlay.dismiss_recovery()
+    app.overlay.clear_recoveries()
 
     # Without a verified focused process a second connection might otherwise
     # paste the previous clipboard, so send no shortcut at all.
@@ -1461,8 +1294,8 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     finally:
         app.selection.xres = xres
 
-    # An empty selection and an intervening owner cannot tell us whether
-    # the first shortcut was consumed. Copy must guard either recovery card.
+    # Explicit Copy on a recovered transcript makes it immediately pasteable
+    # while still rejecting expired gesture timestamps.
     for intervening_copy in (False, True):
         app.clipboard.set_text("Clipboard before A", -1)
         if not intervening_copy:
@@ -1485,58 +1318,27 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
             Gdk.Display.get_default().sync()
             owner = app.x.get_selection_owner(app.selection.atom)
             assert owner and owner != app.selection.window
-        until(lambda: app.overlay.recovery == "Recovered B" and app.recording is None)
+        until(lambda: app.recording is None and app.pending_backup is None)
+        entry, expired_time = delayed.pop()
         if intervening_copy:
+            assert app.overlay.recovery == "Recovered B"
             assert app.x.get_selection_owner(app.selection.atom) == owner
             other_read(b"External copy")
-        app.overlay.copy_recovery()
-        assert app.clipboard.wait_for_text() is None
-        assert app.clipboard.wait_for_text() is None
-        other_read(b"Recovered B")
-        entry, expired_time = delayed.pop()
-        native_paste_refused(entry)
-        assert not first.get_text()
-        app.overlay.resume.clicked()
-        secondary_read(None, expired_time)
-        keys("key", "ctrl+v")
-        until(lambda: second.get_text() == "Recovered B")
+            app.overlay.copy_recovery()
+            other_read(b"Recovered B")
+            secondary_read(None, expired_time)
+            second.set_text("")
+            keys("key", "ctrl+v")
+            until(lambda: second.get_text() == "Recovered B")
+        else:
+            until(lambda: second.get_text() == "Recovered B")
+            secondary_read(None, expired_time)
         assert not first.get_text()
         second.set_text("")
-        assert not app.overlay.resume.get_visible()
-        app.overlay.dismiss_recovery()
+        app.overlay.clear_recoveries()
 
-    app.clipboard.set_text("Restored compound text", -1)
-    # A field can accept Ctrl+V and defer reading the selection until the next hold.
-    first.set_text("")
-    first.grab_focus()
-    handler = first.connect("paste-clipboard", defer_paste)
-    audio.with_suffix(".txt").write_text("First delayed transcript")
-    hold("Super_L", "Alt_L")
-    keys("keyup", "Super_L", "keyup", "Alt_L")
-    until(lambda: bool(delayed))
-    first.disconnect(handler)
-    second.grab_focus()
-    audio.with_suffix(".txt").write_text("Second delayed transcript")
-    hold("Super_L", "Alt_L")
-    keys("keyup", "Alt_L", "keyup", "Super_L")
-    until(lambda: app.recording is not None and app.recording.got_final)
-    assert not second.get_text()
-    delayed.pop()[0].emit("paste-clipboard")
-    until(lambda: app.pending_backup is None and app.overlay.recovery == "Second delayed transcript")
-    assert not first.get_text() and not second.get_text()
-    compound = Gdk.Atom.intern("COMPOUND_TEXT", False)
-    def compound_read():
-        data = app.clipboard.wait_for_contents(compound)
-        if data is None:
-            return None
-        return data.get_data_type().name(), data.get_format(), bytes(data.get_data() or b"")
-    assert compound_read() is None
-    assert compound_read() is None
-    app.overlay.resume.clicked()
-    assert compound_read() == ("COMPOUND_TEXT", 8, b"Restored compound text")
     reader.destroy()
-    while app.overlay.recovery is not None:
-        app.overlay.dismiss_recovery()
+    app.overlay.clear_recoveries()
 
     # Verified GTK pastes self-close immediately and retain only the latest card for SIGUSR1 recall.
     for entry, transcript in ((first, "Direct A"), (second, "Direct B")):
@@ -1618,14 +1420,13 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     # including when there was no previous clipboard owner to restore.
     keys("key", "x")
     until(lambda: second.get_text() == "Empty clipboard startx" and app.pending_backup is None)
-    assert not app.paused_clients and not app.overlay.resume.get_visible()
     serial = app.paste_serial
     audio.with_suffix(".txt").write_text("Again")
     hold("Alt_L", "Super_L")
     keys("keyup", "Super_L", "keyup", "Alt_L")
     until(lambda: second.get_text() == "Empty clipboard startxAgain")
     until(lambda: app.pending_backup is None)
-    assert app.paste_serial == serial + 1 and not app.paused_clients
+    assert app.paste_serial == serial + 1
     assert not app.x.get_selection_owner(app.selection.atom)
     second.set_text("")
     app.overlay.dismiss_recovery()
@@ -1685,7 +1486,6 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
     delivered = time.monotonic() + .15
     until(lambda: time.monotonic() >= delivered)
     assert (second.get_text(), second.get_position()) == ("AB", 1)
-    assert not app.paused_clients
     # A newer acknowledged paste must not revive A, even when replayed by
     # the same process on another connection.
     reader = x.screen().root.create_window(0, 0, 1, 1, 0, 0, X.InputOnly, X.CopyFromParent)
@@ -1727,7 +1527,6 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
 
     # When the timestamp table is full, a fresh hold goes to recovery and
     # old timestamps still guard a later explicit Copy.
-    app.overlay.resume.clicked()
     serial = app.paste_serial
     with patch("selection.MAX_GESTURES", len(app.selection.gestures)):
         audio.with_suffix(".txt").write_text("At capacity")
@@ -1777,8 +1576,7 @@ with open(os.environ["DICTATION_FIXTURE"], "rb") as audio:
             keys("key", "F12")
             assert read_entry() == ["snapshot", "AB", 1]
             assert app.overlay.recovery == "Finished words."
-            assert app.overlay.status.get_text().startswith("Auto-paste paused")
-            assert app.overlay.resume.get_visible()
+            assert app.overlay.status.get_text() == "Ready to copy"
             other_read(b"Before first conversion")
         finally:
             native.terminate()

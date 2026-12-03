@@ -177,9 +177,7 @@ class Dictation:
                                  "ISO_Level3_Shift", "Meta_L", "Meta_R")} - self.chord - {0}
         self.worker_path = Path(os.environ.get("DESKTOP_DICTATION_WORKER",
                                                Path(__file__).with_name("transcribe.py")))
-        self.paused_clients = {}
-        self.navigation_guards = {}  # client -> last hold when navigation was observed
-        self.overlay = Overlay(self.copy_recovery, self.paused_clients, self.resume_from_card)
+        self.overlay = Overlay(self.copy_recovery)
         self.glow = RecordingGlow(self.x)
         self.history = DictationHistory()
         self.last_history_prune = 0.0
@@ -222,8 +220,6 @@ class Dictation:
             if num in codes:
                 lock_masks |= {mask | (1 << index) for mask in lock_masks}
         self.lock_masks = lock_masks
-        self.resume_grabs = {}
-        self.clients_atom = self.x.intern_atom("_NET_CLIENT_LIST")
         self.v_key = keycode("v")
         errors = []
         grabs = [(self.alt, X.Mod4Mask), *((code, X.Mod1Mask) for code in self.supers)]
@@ -278,16 +274,12 @@ class Dictation:
                 if self.recording:
                     self.end("Cancelled")
                 self.interrupt_paste()
-                self.release_resume_shortcuts()
                 self.watch_window_changes()
                 self.overlay.clear_recoveries()
                 self.stop_worker()
-            else:
-                self.watch_guarded_windows()
 
     def watch_window_changes(self):
-        guarded = not self.locked and not self.selection.guarded_reads.isdisjoint(self.navigation_guards)
-        self.root.change_attributes(event_mask=X.PropertyChangeMask if self.paste_target or guarded else 0)
+        self.root.change_attributes(event_mask=X.PropertyChangeMask if self.paste_target else 0)
 
     def watch_input(self, mask):
         self.root.xinput_select_events([(xinput.AllMasterDevices, mask)])
@@ -387,7 +379,6 @@ class Dictation:
                   or symbol in (XK.XK_Tab, XK.XK_Return, XK.XK_KP_Enter, XK.XK_Escape)):
                 # Navigation may redirect a native paste within the same X window.
                 self.pending_read = "navigation"
-                self.navigation_hold = self.hold_serial
             else:
                 self.interrupt_paste()
         return False
@@ -396,9 +387,8 @@ class Dictation:
         deferred_requests = []
         manual_paste = False
         grabbed_v = None
-        offer_focus = self.paste_target[1] if self.expire_pending and self.paste_target else None
-        batch_recipient = None
-        if self.selection.replay:
+        batch_recipient = self.selection.recipient
+        if batch_recipient is None and self.selection.replay:
             batch_recipient = self.selection.gestures[self.selection.replay[0]]
         remaining = self.x.pending_events()
         while remaining:
@@ -424,27 +414,13 @@ class Dictation:
                      and event.window.id == self.paste_target[1])
                     or (event.type == X.PropertyNotify and event.atom == self.active_atom)):
                 self.redirect_paste()
-            if (event.type == X.PropertyNotify and event.window == self.root
-                    and event.atom in (self.active_atom, self.clients_atom)):
-                self.watch_guarded_windows(active_only=event.atom == self.active_atom)
             # These events and the final grab are ordered on the same connection.
             if isinstance(event, xfixes.SelectionNotify):
-                empty_restore = (event.owner.id == X.NONE
-                                 and event.sequence_number == self.selection.empty_restore_serial)
-                if empty_restore:
-                    self.selection.empty_restore_serial = None
                 if event.owner.id not in (X.NONE, self.selection.window.id):
                     self.clipboard_generation += 1
                 if (event.owner.id != self.selection.window.id and
                         self.x.get_selection_owner(self.selection.atom) != self.selection.window):
                     self.interrupt_paste()
-                    self.selection.guarded_reads.clear()
-                    # Restoring an originally empty clipboard relinquishes
-                    # ownership as part of the same paste. A different owner
-                    # taking over ends our reason to intercept manual V.
-                    if not empty_restore:
-                        self.release_resume_shortcuts()
-                        self.watch_window_changes()
             elif event.type == X.SelectionRequest:
                 if not deferred_requests:
                     # The focus round trip brings preceding input and focus
@@ -460,11 +436,8 @@ class Dictation:
                     self.selection.saved = None
             elif (event.type == X.KeyPress and event.detail == self.v_key and not event.send_event
                   and event.window != self.root):
-                if event.window.id in self.resume_grabs and event.window.id != offer_focus:
-                    self.replay_resume_shortcut(event, deferred_requests)
-                else:
-                    # Chrome must see the ownership change before receiving V.
-                    grabbed_v = event
+                # Chrome must see the ownership change before receiving V.
+                grabbed_v = event
             elif event.type == X.KeyPress and event.detail in self.chord:
                 self.modifiers_changed()
             elif event.type == X.KeyRelease and event.detail in self.chord:
@@ -505,16 +478,6 @@ class Dictation:
                 self.interrupt_paste()
             for request in deferred_requests:
                 client = self.selection.client_id(request.requestor.id)
-                if owns_selection and request.selection == self.selection.atom:
-                    # An old conversion arrived before a fresh dispatch. Keep
-                    # the ordinary pause until the user explicitly resumes.
-                    readers = self.selection.guarded_reads if client[0] != "process" else (client,)
-                    for reader in readers:
-                        if reader in self.selection.guarded_reads and reader in self.paused_clients:
-                            if self.navigation_guards.pop(reader, None) is not None:
-                                self.watch_window_changes()
-                            if not self.locked:
-                                self.overlay.late_read(reader, show=self.recording is None)
                 if (request.selection == self.selection.atom
                         and self.pending_read in ("typing", "navigation", "redirected")
                         and (client == self.selection.recipient or client[0] != "process")):
@@ -698,17 +661,8 @@ class Dictation:
             pass
         return False
 
-    def hold_blocked(self, client):
-        if client not in self.paused_clients:
-            return False
-        navigation_hold = self.navigation_guards.get(client)
-        return navigation_hold is None or self.hold_serial <= navigation_hold
-
     def paste_blocked_reason(self, rec, modifiers):
         # Called after syncing inside the server grab, immediately before dispatch.
-        if self.hold_blocked(rec.client):
-            # The card shows the live pause state until the user resumes.
-            return "Ready to copy"
         if rec.client[0] != "process":
             return "Couldn’t identify the app"
         if not rec.paste_keys:
@@ -731,18 +685,17 @@ class Dictation:
         return None
 
     def recover(self, text, incomplete=False, reason=None):
-        client = self.recording.client
         app_name = getattr(self.recording, "app_name", "")
         self.record_history(text, app=app_name, outcome="partial" if incomplete else "recovery")
         self.end()
-        self.overlay.recover(text, incomplete, client, reason=reason)
+        self.overlay.recover(text, incomplete, reason=reason)
 
     def copy_recovery(self, text):
         self.interrupt_paste()
-        if self.paused_clients or self.selection.gestures:
+        if self.selection.gestures:
             self.clipboard_generation += 1
             timestamp = GdkX11.x11_get_server_time(self.overlay.get_window())
-            return self.selection.copy(text, timestamp, self.paused_clients)
+            return self.selection.copy(text, timestamp)
         self.clipboard.set_text(text, -1)
         self.clipboard.store()
         Gdk.Display.get_default().flush()
@@ -752,7 +705,7 @@ class Dictation:
             and self.clipboard.wait_for_text() == text
         )
 
-    def paste_keys_available(self, window, client, keys, v_masks, locks):
+    def paste_keys_available(self, window, keys, v_masks, locks):
         # A passive grab can intercept any press, starting with bare Control.
         # Probe while the server is grabbed so no client can race dispatch.
         shortcuts = [(keys[0], lock) for lock in locks]
@@ -767,140 +720,14 @@ class Dictation:
             child = window.query_pointer().child
         caught = error.CatchError()
         while True:
-            previous = self.resume_grabs.get(window.id)
-            if previous and previous[0] != self.selection.client_id(window.id):
-                # The XID has been reused since the guarded window closed.
-                del self.resume_grabs[window.id]
-                previous = None
-            if previous and previous[0] != client:
-                return False
             for key, mask in shortcuts:
                 window.grab_key(key, mask, False, X.GrabModeAsync, X.GrabModeSync, onerror=caught)
-                # A declined offer must leave the previous resume shortcut intact.
-                # UngrabKey can only release this connection's reservations.
-                if not (previous and key == self.v_key and mask in previous[2]):
-                    window.ungrab_key(key, mask, onerror=caught)
+                window.ungrab_key(key, mask, onerror=caught)
             if window == self.root:
                 break
             window = window.query_tree().parent
         self.x.sync()
         return caught.get_error() is None
-
-    def watch_guarded_windows(self, active_only=False):
-        clients = self.selection.guarded_reads.intersection(self.navigation_guards)
-        self.watch_window_changes()
-        if self.locked or not clients:
-            return
-        # Keep identities and ownership stable through passive-grab installation.
-        self.x.grab_server()
-        try:
-            if self.x.get_selection_owner(self.selection.atom) != self.selection.window:
-                return
-            # The WM lists client windows even when it reparents them under frames.
-            # Bare X servers have the top-level windows directly under the root.
-            windows = {self.focus()[0]}
-            if not active_only:
-                listed = self.root.get_full_property(self.clients_atom, X.AnyPropertyType)
-                windows.update(listed.value if listed else (w.id for w in self.root.query_tree().children))
-            for xid in windows:
-                if not xid or xid == self.root.id:
-                    continue
-                client = self.selection.client_id(xid)
-                if client not in clients:
-                    continue
-                window = self.x.create_resource_object("window", xid)
-                try:
-                    if window.get_attributes().map_state != X.IsViewable:
-                        continue
-                    wm_class = window.get_wm_class() or ()
-                except error.BadWindow:
-                    continue
-                keys = paste_shortcut(wm_class)
-                if keys:
-                    shifts = {XK.XK_Shift_L in keys}
-                    if is_chrome(wm_class):
-                        shifts.add(True)
-                    self.watch_resume_shortcut(client, (xid, None), shifts)
-        finally:
-            self.x.ungrab_server()
-            self.x.flush()
-
-    def watch_resume_shortcut(self, client, target, shifts):
-        window = self.x.create_resource_object("window", target[0])
-        masks = {X.ControlMask | (X.ShiftMask if shift else 0) | lock
-                 for shift in shifts for lock in self.lock_masks}
-        requests = {mask: error.CatchError(error.BadAccess, error.BadWindow) for mask in masks}
-        for mask, result in requests.items():
-            window.grab_key(self.v_key, mask, False, X.GrabModeAsync, X.GrabModeSync,
-                            onerror=result)
-        self.x.sync()
-        acquired = {mask for mask, result in requests.items() if result.get_error() is None}
-        if acquired:
-            self.resume_grabs[window.id] = client, target, acquired
-        else:
-            self.resume_grabs.pop(window.id, None)
-
-    def replay_resume_shortcut(self, event, queued):
-        # Replay the physical V to its native handler even if Resume raced
-        # the frozen grab, or an older conversion prevents releasing the guard.
-        resumed = None
-        self.x.grab_server()
-        try:
-            grab = self.resume_grabs.get(event.window.id)
-            if not grab or self.locked:
-                return
-            client, target, _ = grab
-            active, focused = self.focus()
-            if (active == target[0] and (target[1] is None or focused == target[1])
-                    and self.focus_inside(active, focused)
-                    and self.selection.client_id(focused) == client
-                    and self.selection.client_id(active) == client
-                    and not any(self.selection.could_be_recipient(req, client) for req in queued)):
-                self.resume_client(client)
-                resumed = client
-        finally:
-            self.x.allow_events(X.ReplayKeyboard, event.time)
-            self.x.ungrab_server()
-            self.x.flush()
-
-        if resumed is not None:
-            self.overlay.client_resumed(resumed)
-
-    def release_resume_shortcuts(self, client=None):
-        if not self.resume_grabs:
-            return
-        for xid, (owner, _, masks) in list(self.resume_grabs.items()):
-            if client is None or owner == client:
-                window = self.x.create_resource_object("window", xid)
-                for mask in masks:
-                    window.ungrab_key(self.v_key, mask, onerror=lambda exc, _: isinstance(exc, error.BadWindow))
-                del self.resume_grabs[xid]
-        self.x.flush()
-
-    def resume_client(self, client):
-        self.release_resume_shortcuts(client)
-        self.navigation_guards.pop(client, None)
-        self.paused_clients.pop(client, None)
-        self.selection.guarded_reads.discard(client)
-        self.watch_window_changes()
-
-    def resume_from_card(self, client):
-        selection = self.selection
-        guarded = client in selection.guarded_reads
-        self.resume_client(client)
-        if not guarded or self.pending_backup is not None:
-            return
-        # GTK can cache a refused format query and disable its Paste action.
-        # Notify it after Resume only while we still serve the same clipboard.
-        timestamp = GdkX11.x11_get_server_time(self.overlay.get_window())
-        self.x.grab_server()
-        try:
-            if self.x.get_selection_owner(selection.atom) == selection.window:
-                selection.window.set_selection_owner(selection.atom, timestamp)
-                selection.time = timestamp
-        finally:
-            self.x.ungrab_server()
-            self.x.flush()
 
     def commit(self, text):
         if self.recording.cancelled:
@@ -910,7 +737,6 @@ class Dictation:
             self.end("No speech heard")
             return
         rec = self.recording
-        client = rec.client
         if not rec.released:
             self.end("Speech engine stopped before release")
             return
@@ -939,7 +765,7 @@ class Dictation:
         hold_serial = self.hold_serial
         paste_grabs = []
 
-        def restore(late_client=None, keep_replay=False):
+        def restore(keep_replay=False):
             nonlocal restored
             restored = True
             self.expire_pending = None
@@ -949,65 +775,43 @@ class Dictation:
             self.pending_read = None
             if not keep_replay:
                 self.retire_replay()
-            self.selection.put_back(rec.backup, late_client)
+            self.selection.put_back(rec.backup)
             for modifiers in paste_grabs:
                 focus_window.ungrab_key(self.v_key, modifiers,
                                        onerror=lambda exc, _: isinstance(exc, error.BadWindow))
             self.x.flush()
 
-        # A new hold permits one bounded offer. Guard the restored clipboard
-        # again unless the user deliberately pastes or resumes.
-        default_guard = object()
-
-        def confirm(keep_replay=False, guard_hold=default_guard):
+        def confirm(keep_replay=False):
             target_client = rec.client
-            if guard_hold is default_guard:
-                guard_hold = hold_serial if target_client in self.navigation_guards else None
-            late_client = target_client if guard_hold is not None else None
             delivered_exact = (
                 self.selection.delivered_text == text
                 and self.selection.delivered_recipient == target_client
             )
             verified_paste = (
                 delivered_exact
-                and late_client is None
-                and target_client not in self.paused_clients
                 and self.pending_read in ("tagged", "untagged", "typing")
                 and self.focus() == rec.target
                 and self.focus_inside(*rec.target)
             )
-            restore(late_client=late_client, keep_replay=keep_replay and late_client is None)
+            restore(keep_replay=keep_replay)
             self.record_history(text, app=rec.app_name, outcome="pasted")
-            if late_client is not None:
-                self.paused_clients[target_client] = rec.app_name
-                self.navigation_guards[target_client] = guard_hold
-                if rec.backup.values:
-                    self.watch_guarded_windows()
-                else:
-                    self.watch_resume_shortcut(target_client, rec.target, self.paste_shift_states)
             if self.lock_generation == lock_generation:
                 self.overlay.recover_confirmed(
-                    text, show=self.recording is None, client=late_client, auto_close=verified_paste
+                    text, show=self.recording is None, auto_close=verified_paste
                 )
 
         def interrupt():
-            target_client = rec.client
             if self.pending_read == "tagged":
                 # Empty backups can keep a delivered GTK offer alive for a
                 # second conversion. A redirect ends that gesture successfully.
                 confirm()
                 return False
-            navigated = self.pending_read in ("navigation", "redirected")
             unread_timeout = self.pending_read is None and time.monotonic() >= self.replay_deadline
-            restore(target_client)
+            restore()
             self.record_history(text, app=rec.app_name, outcome="recovery")
-            if navigated:
-                self.watch_resume_shortcut(target_client, rec.target, self.paste_shift_states)
-            # A conversion need not be the paste that changes the field.
-            self.paused_clients[target_client] = rec.app_name
             if self.lock_generation == lock_generation:
                 reason = "App didn’t read the paste" if unread_timeout else None
-                self.overlay.recover(text, client=target_client, show=self.recording is None, reason=reason)
+                self.overlay.recover(text, show=self.recording is None, reason=reason)
             return False
 
         def settle(deadline=False):
@@ -1033,7 +837,7 @@ class Dictation:
                     or (deadline and self.pending_read != "tagged")):
                 return interrupt()
             if self.pending_read in ("navigation", "redirected"):
-                confirm(guard_hold=self.navigation_hold)
+                confirm()
                 return False
             confirm(keep_replay=(self.pending_read != "typing" and bool(rec.backup.values)
                                  and not deadline and hold_serial == self.hold_serial))
@@ -1079,17 +883,15 @@ class Dictation:
                            for shift in shift_states for lock in locks]
                 if paste_shortcut(wm_class) != rec.paste_keys or not all(keys):
                     reason = "Paste shortcut changed"
-                elif not self.paste_keys_available(focus_window, client, keys, v_masks, locks):
+                elif not self.paste_keys_available(focus_window, keys, v_masks, locks):
                     reason = "Paste shortcut in use"
                 elif self.selection.claim(text, timestamp, client, rec.backup, on_read):
                     if chrome:
                         paste_grabs = v_masks
-                    if client in self.navigation_guards:
-                        self.resume_client(client)
                     self.pending_read = None
                     self.paste_modifiers.clear()
                     self.paste_shift_states = shift_states
-                    self.finish_manual_paste = lambda: confirm(guard_hold=None)
+                    self.finish_manual_paste = confirm
                     self.expire_pending = interrupt
                     self.paste_target = rec.target
                     self.watch_window_changes()
