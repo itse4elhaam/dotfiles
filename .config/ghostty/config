@@ -1,5 +1,8 @@
-theme                          = tokyonight_night
+theme                          = TokyoNight Night
 background-opacity             = 1
+
+# Avoid Linux io_uring io_cqring_wait iowait accounting that inflates /proc/pressure/io
+async-backend                  = epoll
 
 title                         = CodeCrypt
 window-title-font-family      = CodeCrypt
