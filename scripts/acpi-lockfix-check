@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Inspect, verify, and stress-test the HP EliteBook 840 G10 ACPI lock fix.
+
+Modes:
+  acpi-lockfix-check               Unprivileged status check (module, DKMS, initramfs, D-state)
+  sudo acpi-lockfix-check --deep   Also inspect live ACPICA method flags/mutexes via acpidbg + dmesg
+  sudo acpi-lockfix-check --ec-battery  Read live battery/AC directly from EC via read-only ec_sys
+  sudo acpi-lockfix-check --stress Run a 10s multi-threaded power/thermal read stress test (post-reboot)
+"""
+import argparse
+import concurrent.futures
+import glob
+import os
+import pathlib
+import select
+import struct
+import subprocess
+import sys
+import time
+
+STATUS_PATH = pathlib.Path("/sys/kernel/hp_840g10_acpi_lockfix/status")
+ACPIDBG_PATH = "/sys/kernel/debug/acpi/acpidbg"
+EC_IO_PATH = "/sys/kernel/debug/ec/ec0/io"
+TARGETS = [
+    r"\_SB.PC00.LPCB.EC0.GBAP",
+    r"\_TZ_.GFVE",
+    r"\_SB.PC00.LPCB.EC0.EC19",
+]
+
+
+def run(cmd):
+    return subprocess.run(cmd, text=True, capture_output=True)
+
+
+def check_basic():
+    ok = True
+    print("=== Module Status ===")
+    if STATUS_PATH.exists():
+        txt = STATUS_PATH.read_text().strip()
+        print(txt)
+        if "summary=active" not in txt and "summary=not_needed_bios_fixed" not in txt:
+            ok = False
+    else:
+        print("NOT LOADED (/sys/kernel/hp_840g10_acpi_lockfix/status missing)")
+        ok = False
+
+    print("\n=== DKMS & Initramfs ===")
+    dk = run(["dkms", "status", "hp-840g10-acpi-lockfix"])
+    print((dk.stdout or dk.stderr).strip() or "(no dkms entry)")
+    if "installed" not in dk.stdout:
+        ok = False
+
+    in_initramfs_cfg = (
+        pathlib.Path("/etc/initramfs-tools/modules").exists()
+        and "hp_840g10_acpi_lockfix" in pathlib.Path("/etc/initramfs-tools/modules").read_text()
+    )
+    in_modules_load = pathlib.Path("/etc/modules-load.d/hp-840g10-acpi-lockfix.conf").exists()
+    print(f"/etc/initramfs-tools/modules: {'yes' if in_initramfs_cfg else 'NO'}")
+    print(f"/etc/modules-load.d/hp-840g10-acpi-lockfix.conf: {'yes' if in_modules_load else 'NO'}")
+    if not (in_initramfs_cfg and in_modules_load):
+        ok = False
+
+    lsi = run(["lsinitramfs", "/boot/initrd.img"])
+    hits = [l for l in lsi.stdout.splitlines() if "hp_840g10_acpi_lockfix" in l]
+    print(f"/boot/initrd.img contains module: {'yes (' + hits[0] + ')' if hits else 'NO'}")
+    if not hits:
+        ok = False
+
+    print("\n=== ACPI D-State Check ===")
+    ps = run(["ps", "-eLo", "pid,tid,stat,wchan:32,comm"])
+    stuck = []
+    for line in ps.stdout.splitlines()[1:]:
+        parts = line.split(None, 4)
+        if len(parts) < 5:
+            continue
+        pid, tid, stat, wchan, comm = parts
+        if "D" in stat and ("acpi" in wchan or "kec_query" in comm or "kacpi_notify" in comm):
+            stuck.append(line)
+    print(f"Stuck ACPI D-state threads: {len(stuck)}")
+    for s in stuck[:10]:
+        print(" ", s)
+    if stuck:
+        ok = False
+
+    return ok
+
+
+def query_acpidbg(cmds):
+    fd = os.open(ACPIDBG_PATH, os.O_RDWR | os.O_NONBLOCK)
+
+    def drain(timeout=1.5):
+        out = bytearray()
+        end = time.time() + timeout
+        while time.time() < end:
+            r, _, _ = select.select([fd], [], [], max(0.05, end - time.time()))
+            if not r:
+                if out and out.endswith(b"- "):
+                    break
+                continue
+            try:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                out.extend(chunk)
+                if out.endswith(b"- "):
+                    break
+            except BlockingIOError:
+                pass
+        return out.decode(errors="replace")
+
+    results = {}
+    try:
+        drain(1.0)
+        for c in cmds:
+            os.write(fd, (c + "\n").encode())
+            results[c] = drain(2.0)
+    finally:
+        os.close(fd)
+    return results
+
+
+def check_deep(require_no_general_hung=False):
+    if os.geteuid() != 0:
+        print("ERROR: --deep requires root (sudo acpi-lockfix-check --deep)", file=sys.stderr)
+        return False
+
+    methods_ok = True
+    print("\n=== Live ACPICA Method Inspection (acpidbg) ===")
+    cmds = [f"dump {p}" for p in TARGETS]
+    res = query_acpidbg(cmds)
+    for p, c in zip(TARGETS, cmds):
+        txt = res[c]
+        info_flags = mutex = threads = "?"
+        for line in txt.splitlines():
+            s = line.strip()
+            if s.startswith("Info Flags :"):
+                info_flags = s.split(":", 1)[1].strip()
+            elif s.startswith("Mutex :"):
+                mutex = s.split(":", 1)[1].strip()
+            elif s.startswith("Thread Count :"):
+                threads = s.split(":", 1)[1].strip()
+        is_ok = (info_flags == "00" and mutex == "0000000000000000")
+        verdict = "OK (NotSerialized)" if is_ok else "NOT FIXED (Serialized)"
+        print(f"  {p:28s} InfoFlags={info_flags} Mutex={mutex} Threads={threads} -> {verdict}")
+        if not is_ok:
+            methods_ok = False
+
+    print("\n=== Kernel Log (hp_840g10_acpi_lockfix) ===")
+    dm = run(["journalctl", "-k", "-b", "--no-pager", "-g", "hp_840g10_acpi_lockfix"])
+    print(dm.stdout.strip() or "(no log lines this boot)")
+
+    acpi_hung = run([
+        "journalctl", "-k", "-b", "--no-pager", "-g",
+        "acpi_os_wait_semaphore|acpi_ex_system_wait_mutex|acpi_ec_transaction|task (kacpi_notify|kec_query|upowerd|thermald).*blocked for more than",
+    ])
+    acpi_hung_lines = [l for l in acpi_hung.stdout.splitlines() if l and not l.startswith("--")]
+    print(f"\nACPI hung-task / semaphore-wait log lines this boot: {len(acpi_hung_lines)}")
+    if acpi_hung_lines:
+        print("  First:", acpi_hung_lines[0])
+
+    gen_hung = run(["journalctl", "-k", "-b", "--no-pager", "-g", "blocked for more than"])
+    gen_hung_lines = [l for l in gen_hung.stdout.splitlines() if l and not l.startswith("--")]
+    if gen_hung_lines and len(gen_hung_lines) != len(acpi_hung_lines):
+        print(f"Non-ACPI hung-task log lines this boot (informational): {len(gen_hung_lines)}")
+        print("  First:", gen_hung_lines[0])
+
+    ok = methods_ok and (len(acpi_hung_lines) == 0)
+    if require_no_general_hung and gen_hung_lines:
+        ok = False
+    return ok
+
+
+def read_ec_battery():
+    if os.geteuid() != 0:
+        print("ERROR: --ec-battery requires root (sudo acpi-lockfix-check --ec-battery)", file=sys.stderr)
+        return False
+    if not os.path.exists(EC_IO_PATH):
+        subprocess.run(["modprobe", "ec_sys"], check=True)
+    with open(EC_IO_PATH, "rb") as f:
+        raw = f.read(256)
+
+    adp = raw[0x84] & 1
+    batp = (raw[0x84] >> 4) & 0xF
+    lmbc = raw[0x7B] & 1
+    cbhm = struct.unpack_from("<H", raw, 0x05)[0]
+    bdc = struct.unpack_from("<H", raw, 0x89)[0]
+    bfc = struct.unpack_from("<H", raw, 0x8D)[0]
+    bdv = struct.unpack_from("<H", raw, 0x95)[0]
+    bst = raw[0x99] & 0xF
+    bpr = struct.unpack_from("<H", raw, 0x9D)[0]
+    brc = struct.unpack_from("<H", raw, 0xA1)[0]
+    bcc = struct.unpack_from("<H", raw, 0xA3)[0]
+    bpv = struct.unpack_from("<H", raw, 0xA5)[0]
+
+    bpr_s = bpr - 0x10000 if bpr >= 0x8000 else bpr
+    full_cap = cbhm if (lmbc and cbhm > 0) else bfc
+    pct = (brc / full_cap * 100.0) if full_cap else 0.0
+    power_w = (abs(bpr_s) * bpv) / 1e6
+
+    states = []
+    if bst & 1:
+        states.append("discharging")
+    if bst & 2:
+        states.append("charging")
+    if bst & 4:
+        states.append("critical")
+    if not states:
+        states.append("idle/full")
+
+    print("=== Live EC Battery Ground Truth (read-only ec_sys) ===")
+    print(f"AC adapter:  {'ONLINE (plugged in)' if adp else 'OFFLINE (unplugged)'}")
+    print(f"State:       {', '.join(states)} (BATP=0x{batp:x}, BST=0x{bst:x})")
+    print(f"Charge:      {pct:.1f}% ({brc} / {full_cap} mAh; design {bdc} mAh @ {bdv} mV)")
+    print(f"Voltage:     {bpv / 1000:.2f} V")
+    print(f"Rate:        {abs(bpr_s)} mA ({power_w:.2f} W)")
+    print(f"Cycles:      {bcc}")
+    return True
+
+
+def run_stress(duration_s=10.0):
+    if os.geteuid() != 0:
+        print("ERROR: --stress requires root", file=sys.stderr)
+        return False
+    if not check_deep():
+        print("\nREFUSING --stress because live ACPI methods are not patched yet (reboot first).", file=sys.stderr)
+        return False
+
+    paths = []
+    paths.extend(glob.glob("/sys/class/power_supply/BAT0/status"))
+    paths.extend(glob.glob("/sys/class/power_supply/BAT0/energy_now"))
+    paths.extend(glob.glob("/sys/class/power_supply/BAT0/power_now"))
+    paths.extend(glob.glob("/sys/class/power_supply/BAT0/capacity"))
+    paths.extend(glob.glob("/sys/class/power_supply/AC/online"))
+    paths.extend(sorted(glob.glob("/sys/class/thermal/thermal_zone*/temp"))[:8])
+
+    print(f"\n=== Concurrent ACPI Read Stress Test ({duration_s:.0f}s, 8 threads, {len(paths)} sysfs nodes) ===")
+    stop = time.time() + duration_s
+    counts = [0] * 8
+
+    def worker(idx):
+        n = 0
+        while time.time() < stop:
+            for p in paths:
+                try:
+                    with open(p, "r") as f:
+                        f.read(64)
+                    n += 1
+                except OSError:
+                    pass
+        counts[idx] = n
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        futs = [ex.submit(worker, i) for i in range(8)]
+        for f in futs:
+            f.result(timeout=duration_s + 15)
+
+    total = sum(counts)
+    print(f"Completed {total} concurrent sysfs reads with 0 hangs.")
+    return check_deep()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--deep", action="store_true", help="Inspect live ACPICA method state via acpidbg + dmesg")
+    p.add_argument("--ec-battery", action="store_true", help="Read real battery/AC directly from EC (read-only)")
+    p.add_argument("--stress", action="store_true", help="Run 10s concurrent battery/AC/thermal stress test")
+    args = p.parse_args()
+
+    if args.ec_battery:
+        return 0 if read_ec_battery() else 1
+    if args.stress:
+        return 0 if run_stress() else 1
+
+    ok = check_basic()
+    if args.deep:
+        ok = check_deep() and ok
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
