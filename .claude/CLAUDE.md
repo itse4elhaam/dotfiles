@@ -13,6 +13,10 @@ For heavy local work, follow `~/.agents/skills/laptop-compute-caps/SKILL.md`. Ke
 
 The user explicitly lifted the Claude ban on 2026-11-17. Claude is permitted. The user paused the Claude usage guard (`claude-usage-guard.timer`) on 2026-11-18. Leave it disabled until they ask to turn it back on.
 
+## Research depth under speed pressure
+
+Under tight deadlines or requests to move faster, speed up by parallelizing execution with subagents and batched steps. Keep full research depth and carry those findings into implementation. Never trim research or abandon findings to beat the clock. Spending 9 of 10 minutes on research is the right trade when it secures the right direction. If full rigor still cannot fit the budget after parallelizing, say so early instead of cutting corners silently.
+
 ## Finish one-shot tickets and side-ships
 
 By default, read and follow `~/.agents/skills/conclude-thread/SKILL.md` for independently actionable one-shot implementation tickets and when working a `side-ship` brief. A one-shot ticket asks for a concrete change with a clear outcome and enough context to carry it through without a separate scoping decision. Apply the workflow even when the user omits the skill name.
