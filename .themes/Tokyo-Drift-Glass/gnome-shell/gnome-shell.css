@@ -1,0 +1,320 @@
+@import url("file:///usr/share/themes/Pop-dark/gnome-shell/gnome-shell.css");
+
+/* ==========================================================================
+   Tokyo Drift Liquid Glass — GNOME Shell 42 Theme (Pop!_OS 22.04)
+   Matched to Elhaam's Neovim (tokyonight), Ghostty (TokyoNight Night),
+   and T3 Code (Zen Mode: Tokyo Drift Forest)
+   ========================================================================== */
+
+/* Top Bar — 40px Clean Solid Tokyo Drift Midnight Navy */
+#panel {
+  background-color: #16161e;
+  background-gradient-direction: none;
+  border-bottom: 1px solid #292e42;
+  box-shadow: none;
+  height: 40px;
+  font-size: 10.5pt;
+  font-weight: 500;
+  color: #c8d3f5;
+}
+
+#panel .panel-button {
+  color: #c8d3f5;
+  text-shadow: none;
+  border: none;
+  border-radius: 9px;
+  margin: 4px 3px;
+  padding: 0 10px;
+  box-shadow: none;
+  background-color: transparent;
+  transition-duration: 80ms;
+}
+
+#panel .panel-button.clock-display,
+#panel .panel-button.clock-display .clock,
+#panel .panel-button:hover.clock-display .clock,
+#panel .panel-button:active.clock-display .clock,
+#panel .panel-button:focus.clock-display .clock,
+#panel .panel-button:checked.clock-display .clock,
+#panel .panel-button:active:hover.clock-display .clock,
+#panel .panel-button:overview.clock-display .clock {
+  border: none;
+  border-radius: 9px;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+#panel .panel-button:hover,
+#panel .panel-button:hover.clock-display {
+  background-color: rgba(36, 40, 59, 0.90);
+  color: #c8d3f5;
+  box-shadow: none;
+}
+
+#panel .panel-button:active,
+#panel .panel-button:overview,
+#panel .panel-button:focus,
+#panel .panel-button:checked,
+#panel .panel-button:active:hover,
+#panel .panel-button:overview:hover,
+#panel .panel-button:focus:hover,
+#panel .panel-button:checked:hover,
+#panel .panel-button:active.clock-display,
+#panel .panel-button:checked.clock-display,
+#panel .panel-button:focus.clock-display,
+#panel .panel-button:active:hover.clock-display {
+  background-color: rgba(47, 53, 73, 0.95);
+  color: #c8d3f5;
+  box-shadow: none;
+}
+
+#panel .panel-button .system-status-icon {
+  color: #a9b1d6;
+  icon-size: 17px;
+}
+
+#panel .panel-button:hover .system-status-icon {
+  color: #c8d3f5;
+}
+
+/* Space Bar Workspace Pills */
+#panel .space-bar-workspace-label {
+  color: #565f89;
+  font-size: 10.5pt;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: 7px;
+}
+
+#panel .space-bar-workspace-label.active {
+  background-color: rgba(47, 53, 73, 0.95);
+  color: #c8d3f5;
+  border: 1px solid rgba(122, 162, 247, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  font-weight: 600;
+}
+
+#panel .space-bar-workspace-label.inactive {
+  color: #a9b1d6;
+}
+
+/* Popover Menus, Calendar, System Menu — Tokyo Drift Liquid Glass */
+.popup-menu-boxpointer,
+.candidate-popup-boxpointer {
+  -arrow-border-radius: 16px;
+  -arrow-background-color: rgba(22, 22, 30, 0.88);
+  -arrow-border-width: 1px;
+  -arrow-border-color: rgba(255, 255, 255, 0.09);
+  -arrow-base: 18px;
+  -arrow-rise: 8px;
+}
+
+.popup-menu-content {
+  background-color: rgba(22, 22, 30, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 16px 48px rgba(0, 0, 0, 0.45);
+  color: #c8d3f5;
+  padding: 10px 8px;
+}
+
+.popup-menu-item {
+  color: #c8d3f5;
+  border-radius: 8px;
+  margin: 1px 4px;
+  transition-duration: 60ms;
+}
+
+.popup-menu-item:hover,
+.popup-menu-item:focus,
+.popup-menu-item:selected {
+  background-color: #2f3549;
+  color: #c8d3f5;
+}
+
+.popup-menu-item:active {
+  background-color: #7aa2f7;
+  color: #1a1b26;
+}
+
+.popup-separator-menu-item .popup-separator-menu-item-separator {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+/* Notifications, OSD, Alt-Tab Switcher */
+.notification-banner,
+.osd-window,
+.switcher-list,
+.workspace-switcher-container {
+  background-color: rgba(22, 22, 30, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 16px 48px rgba(0, 0, 0, 0.45);
+  color: #c8d3f5;
+}
+
+.switcher-list .item-box:selected,
+.switcher-list .item-box:outlined {
+  background-color: #2f3549;
+  border: 1px solid rgba(122, 162, 247, 0.55);
+  border-radius: 10px;
+}
+
+/* Calendar, Notifications, Media Player Card & DND Footer */
+.calendar,
+.datemenu-today-button,
+.world-clocks-button,
+.weather-button,
+.events-button {
+  background-color: #1f2336;
+  border: 1px solid #32333e;
+  border-radius: 12px;
+  color: #c8d3f5;
+}
+
+.calendar .calendar-today {
+  background-color: #7aa2f7;
+  color: #1a1b26;
+  font-weight: 700;
+  border-radius: 8px;
+}
+
+.message-list {
+  border-color: #292e42;
+  color: #c8d3f5;
+}
+
+.message-list-controls {
+  color: #a9b1d6;
+}
+
+.message {
+  background-color: #1f2336;
+  border: 1px solid #32333e;
+  border-radius: 14px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  color: #c8d3f5;
+}
+
+.message:hover,
+.message:focus {
+  background-color: #24283b;
+  border-color: rgba(122, 162, 247, 0.45);
+}
+
+.message:active {
+  background-color: #2f3549;
+}
+
+.message .message-title {
+  color: #c8d3f5;
+  font-weight: 600;
+}
+
+.message .message-body,
+.message .message-secondary-bin > .event-time {
+  color: #a9b1d6;
+}
+
+.message .message-close-button {
+  color: #a9b1d6;
+  background-color: transparent;
+  border-radius: 8px;
+}
+
+.message .message-close-button:hover {
+  background-color: #2f3549;
+  color: #f7768e;
+}
+
+.message-media-control {
+  color: #a9b1d6;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.message-media-control:hover {
+  background-color: #2f3549;
+  color: #7aa2f7;
+}
+
+.message-media-control:active {
+  background-color: #7aa2f7;
+  color: #1a1b26;
+}
+
+.message-media-control:insensitive {
+  color: #565f89;
+}
+
+.message-list-clear-button.button,
+.button {
+  background-color: #1f2336;
+  border: 1px solid #32333e;
+  border-radius: 8px;
+  color: #c8d3f5;
+  box-shadow: none;
+}
+
+.message-list-clear-button.button:hover,
+.button:hover {
+  background-color: #2f3549;
+  border-color: rgba(122, 162, 247, 0.5);
+  color: #c8d3f5;
+}
+
+.message-list-clear-button.button:active,
+.button:active {
+  background-color: #7aa2f7;
+  color: #1a1b26;
+}
+
+/* Switches & Sliders — Exact T3 Code Settings Cobalt Pill + Crisp White Thumb */
+.toggle-switch {
+  width: 44px;
+  height: 24px;
+  background-color: transparent;
+  background-size: contain;
+  background-image: url("toggle-off.svg");
+  color: #d5dcf8;
+}
+
+.toggle-switch:checked {
+  background-color: transparent;
+  background-image: url("toggle-on.svg");
+}
+
+.slider {
+  height: 16px;
+  -barlevel-height: 4px;
+  -barlevel-background-color: #2b2f45;
+  -barlevel-border-width: 0px;
+  -barlevel-border-color: transparent;
+  -barlevel-active-background-color: #7aa2f7;
+  -barlevel-active-border-color: #7aa2f7;
+  -barlevel-overdrive-color: #f7768e;
+  -barlevel-overdrive-border-color: #f7768e;
+  -barlevel-overdrive-separator-width: 1px;
+  -slider-handle-radius: 6.5px;
+  -slider-handle-border-width: 1px;
+  -slider-handle-border-color: rgba(122, 162, 247, 0.55);
+  color: #eef2ff;
+}
+
+.slider:hover,
+.slider:active {
+  color: #ffffff;
+  -slider-handle-border-color: #7aa2f7;
+}
+
+/* Cosmic Dock — Floating Glass Pill */
+#dashtodockContainer #dash .dash-background {
+  background-color: rgba(22, 22, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 12px 36px rgba(0, 0, 0, 0.4);
+  border-radius: 16px;
+}
+
+#dashtodockContainer .dash-item-container .app-well-app-running-dot {
+  background-color: #7aa2f7;
+}
