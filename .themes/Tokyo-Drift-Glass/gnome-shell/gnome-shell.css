@@ -13,31 +13,39 @@
   border-bottom: 1px solid #292e42;
   box-shadow: none;
   height: 40px;
+  margin: 0;
+  padding: 0;
   font-size: 10.5pt;
   font-weight: 500;
   color: #c8d3f5;
 }
 
+/* Fitts's Law: zero vertical margin so every panel button's hit area spans
+   from y=0 to the bottom edge of the panel. A transparent border plus inset
+   box-shadow preserves the floating rounded-pill look inside the full-height
+   clickable allocation. */
 #panel .panel-button {
   color: #c8d3f5;
   text-shadow: none;
-  border: none;
-  border-radius: 9px;
-  margin: 4px 3px;
+  border: 4px solid transparent;
+  border-radius: 13px;
+  margin: 0;
   padding: 0 10px;
   box-shadow: none;
   background-color: transparent;
   transition-duration: 80ms;
 }
 
-#panel .panel-button.clock-display,
 #panel .panel-button.clock-display .clock,
 #panel .panel-button:hover.clock-display .clock,
 #panel .panel-button:active.clock-display .clock,
 #panel .panel-button:focus.clock-display .clock,
 #panel .panel-button:checked.clock-display .clock,
 #panel .panel-button:active:hover.clock-display .clock,
-#panel .panel-button:overview.clock-display .clock {
+#panel .panel-button:overview.clock-display .clock,
+#panel:overview .panel-button:hover.clock-display .clock,
+#panel:overview .panel-button:active.clock-display .clock,
+#panel:overview .panel-button:active:hover.clock-display .clock {
   border: none;
   border-radius: 9px;
   background-color: transparent;
@@ -46,9 +54,9 @@
 
 #panel .panel-button:hover,
 #panel .panel-button:hover.clock-display {
-  background-color: rgba(36, 40, 59, 0.90);
+  background-color: transparent;
   color: #c8d3f5;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 100px rgba(36, 40, 59, 0.90);
 }
 
 #panel .panel-button:active,
@@ -63,9 +71,9 @@
 #panel .panel-button:checked.clock-display,
 #panel .panel-button:focus.clock-display,
 #panel .panel-button:active:hover.clock-display {
-  background-color: rgba(47, 53, 73, 0.95);
+  background-color: transparent;
   color: #c8d3f5;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 100px rgba(47, 53, 73, 0.95);
 }
 
 #panel .panel-button .system-status-icon {
@@ -77,13 +85,39 @@
   color: #c8d3f5;
 }
 
-/* Space Bar Workspace Pills */
+/* Space Bar Workspace Pills — drop container border so each inner
+   .workspace-box click target stretches from y=0 to the panel bottom. */
+#panel .panel-button.space-bar {
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  padding: 0 4px;
+}
+
+#panel .panel-button.space-bar:hover,
+#panel .panel-button.space-bar:active,
+#panel .panel-button.space-bar:focus,
+#panel .panel-button.space-bar:checked {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+#panel .panel-button.space-bar .workspace-box {
+  margin: 0;
+  padding: 0;
+}
+
 #panel .space-bar-workspace-label {
   color: #565f89;
   font-size: 10.5pt;
   font-weight: 500;
   padding: 2px 9px;
   border-radius: 7px;
+}
+
+#panel .panel-button.space-bar .workspace-box:hover .space-bar-workspace-label {
+  background-color: rgba(36, 40, 59, 0.90);
+  color: #c8d3f5;
 }
 
 #panel .space-bar-workspace-label.active {
