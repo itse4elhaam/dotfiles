@@ -1,3 +1,7 @@
+## Keep the user working
+
+Follow `~/.agents/skills/uninterrupted-work/SKILL.md` for all machine interactions, including tests, automation and delegated work. Never disrupt the user's session, take focus, simulate desktop input, open pop-ups, reload or restart their apps. Use only the T3 sidebar browser for T3 Code UI work. Never drive the Electron app. Find a non-disruptive alternative and report any verification gap.
+
 ## NOTES
 
 when asked to create a skill, create it in ~/workspace/coding/skills (github.com/itse4elhaam/skills) and then symlink it to ~/.agents/skills

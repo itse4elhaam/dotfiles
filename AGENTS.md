@@ -1,3 +1,7 @@
+## Keep the user working
+
+Follow `~/.agents/skills/uninterrupted-work/SKILL.md` for all machine interactions, including tests, automation and delegated work. Never disrupt the user's session, take focus, simulate desktop input, open pop-ups, reload or restart their apps. Use only the T3 sidebar browser for T3 Code UI work. Never drive the Electron app. Find a non-disruptive alternative and report any verification gap.
+
 # PROJECT KNOWLEDGE BASE
 
 **Generated:** 2026-01-07
