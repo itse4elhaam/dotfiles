@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Tokyo-Drift-Glass
+Comment=Tokyo Drift Liquid Glass dark theme extending Pop-dark
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+Name=Tokyo-Drift-Glass
+Type=X-GNOME-Metatheme
+Comment=Tokyo Drift Liquid Glass dark theme extending Pop-dark
+Encoding=UTF-8
+GtkTheme=Tokyo-Drift-Glass
+MetacityTheme=Pop-dark
+IconTheme=Pop
+CursorTheme=Pop
+CursorSize=24

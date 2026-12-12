@@ -1,0 +1,303 @@
+@import url("resource:///org/pop-os/themes/Pop/4.0/gtk-dark.css");
+
+/* ==========================================================================
+   Tokyo Drift (T3 Code Settings & Notifications Match) - GTK4 Theme
+   Loaded at GTK_STYLE_PROVIDER_PRIORITY_THEME (200) so application-level
+   PRIORITY_APPLICATION (600) rules keep precedence over theme defaults.
+   Canvas #1a1b26 | Sidebar #161722 | Card #1f2233 | Active #26293d | Accent #7aa2f7
+   ========================================================================== */
+
+@define-color accent_color #7aa2f7;
+@define-color accent_bg_color #7aa2f7;
+@define-color accent_fg_color #161722;
+@define-color theme_selected_bg_color #26293d;
+@define-color theme_selected_fg_color #d5dcf8;
+@define-color theme_bg_color #1a1b26;
+@define-color theme_fg_color #d5dcf8;
+@define-color theme_base_color #1f2233;
+@define-color theme_text_color #d5dcf8;
+@define-color insensitive_bg_color #181a27;
+@define-color insensitive_fg_color #565f89;
+@define-color borders rgba(255, 255, 255, 0.06);
+
+@define-color window_bg_color #1a1b26;
+@define-color window_fg_color #d5dcf8;
+@define-color view_bg_color #1f2233;
+@define-color view_fg_color #d5dcf8;
+@define-color headerbar_bg_color #161722;
+@define-color headerbar_fg_color #d5dcf8;
+@define-color headerbar_border_color rgba(255, 255, 255, 0.05);
+@define-color card_bg_color #1f2233;
+@define-color card_fg_color #d5dcf8;
+@define-color popover_bg_color #1a1b26;
+@define-color popover_fg_color #d5dcf8;
+@define-color dialog_bg_color #1a1b26;
+@define-color dialog_fg_color #d5dcf8;
+@define-color sidebar_bg_color #161722;
+@define-color sidebar_fg_color #a9b1d6;
+
+/* Main window & dialog canvas */
+.background,
+.background:backdrop {
+  background-color: #1a1b26;
+  color: #d5dcf8;
+}
+
+.background.popup,
+.background.popup:backdrop {
+  background-color: transparent;
+}
+
+tooltip.background,
+tooltip.background:backdrop {
+  background-color: rgba(22, 22, 30, 0.94);
+  color: #d5dcf8;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Headerbar - deep midnight navy */
+headerbar,
+.titlebar {
+  background-color: #161722;
+  background-image: none;
+  color: #d5dcf8;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  box-shadow: none;
+}
+
+headerbar:backdrop,
+.titlebar:backdrop {
+  background-color: #161722;
+  color: #7c84a6;
+}
+
+/* Navigation sidebars */
+.sidebar,
+.sidebar:backdrop,
+stacksidebar,
+stacksidebar.sidebar,
+stacksidebar.sidebar:backdrop,
+stacksidebar list,
+.navigation-sidebar,
+placessidebar,
+placessidebar list,
+scrolledwindow.sidebar,
+scrolledwindow.sidebar viewport,
+scrolledwindow.sidebar list {
+  background-color: #161722;
+  color: #a9b1d6;
+  border-right: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.navigation-sidebar row,
+stacksidebar row,
+placessidebar row {
+  border-radius: 8px;
+  margin: 2px 8px;
+  padding: 6px 10px;
+  color: #a9b1d6;
+  background-color: transparent;
+}
+
+.navigation-sidebar row:hover,
+stacksidebar row:hover,
+placessidebar row:hover {
+  background-color: rgba(38, 41, 61, 0.55);
+  color: #d5dcf8;
+}
+
+.navigation-sidebar row:selected,
+.navigation-sidebar row:selected:backdrop,
+stacksidebar row:selected,
+stacksidebar row:selected:backdrop,
+placessidebar row:selected,
+placessidebar row:selected:backdrop {
+  background-color: #26293d;
+  color: #d5dcf8;
+}
+
+/* Grouped Setting Cards */
+list.boxed-list,
+frame > border,
+.frame {
+  background-color: #1f2233;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  color: #d5dcf8;
+}
+
+list.boxed-list > row,
+list > row.activatable {
+  background-color: #1f2233;
+  color: #d5dcf8;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+list.boxed-list > row:first-child {
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+}
+
+list.boxed-list > row:last-child {
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+  border-bottom: none;
+}
+
+list.boxed-list > row:hover,
+list > row.activatable:hover {
+  background-color: #24283b;
+}
+
+list.boxed-list > row:selected,
+list > row:selected,
+row.activatable:selected {
+  background-color: #26293d;
+  color: #d5dcf8;
+}
+
+.dim-label,
+label.subtitle {
+  color: #7c84a6;
+}
+
+/* Buttons, Dropdowns & Inputs */
+button,
+dropdown button,
+combobox button.combo,
+entry,
+spinbutton {
+  background-color: #181a27;
+  background-image: none;
+  color: #d5dcf8;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+button:hover,
+dropdown button:hover,
+combobox button.combo:hover {
+  background-color: #26293d;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+button:active,
+button:checked {
+  background-color: #2f3549;
+  border-color: rgba(122, 162, 247, 0.45);
+  color: #d5dcf8;
+}
+
+button.flat {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+button.flat:hover {
+  background-color: rgba(38, 41, 61, 0.72);
+}
+
+button.suggested-action {
+  background-color: #7aa2f7;
+  color: #161722;
+  border-color: transparent;
+  font-weight: 600;
+}
+
+button.suggested-action:hover {
+  background-color: #8ab0ff;
+}
+
+button.destructive-action {
+  background-color: rgba(247, 118, 142, 0.18);
+  color: #f7768e;
+  border-color: rgba(247, 118, 142, 0.35);
+}
+
+entry:focus {
+  border-color: rgba(122, 162, 247, 0.55);
+  box-shadow: 0 0 0 1px rgba(122, 162, 247, 0.22);
+}
+
+/* Switches */
+switch {
+  background-color: #2b2f45;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+switch:checked {
+  background-color: #7aa2f7;
+  border-color: #7aa2f7;
+}
+
+switch slider {
+  background-color: #eef2ff;
+  border: none;
+  border-radius: 999px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* Sliders / Scale */
+scale trough {
+  background-color: #2b2f45;
+  border-radius: 999px;
+  border: none;
+}
+
+scale highlight {
+  background-color: #7aa2f7;
+  border-radius: 999px;
+  border: none;
+}
+
+scale slider {
+  background-color: #eef2ff;
+  border: 1px solid rgba(122, 162, 247, 0.45);
+  border-radius: 999px;
+}
+
+/* Popovers */
+popover > contents,
+popover.background > contents {
+  background-color: #1a1b26;
+  color: #d5dcf8;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48);
+}
+
+popover modelbutton {
+  border-radius: 8px;
+  color: #d5dcf8;
+  padding: 5px 10px;
+}
+
+popover modelbutton:hover {
+  background-color: #26293d;
+  color: #d5dcf8;
+}
+
+/* Separators & Thin Scrollbars */
+separator {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+scrollbar slider {
+  background-color: #353b45;
+  border-radius: 999px;
+  min-width: 5px;
+  min-height: 5px;
+}
+
+scrollbar slider:hover {
+  background-color: #414868;
+}
+
+selection,
+*:selected {
+  background-color: #2f3549;
+  color: #d5dcf8;
+}

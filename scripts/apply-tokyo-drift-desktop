@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Apply or restore Elhaam's "Tokyo Drift Liquid Glass" Pop!_OS 22.04 desktop setup
+# Matched to Neovim (tokyonight), Ghostty (TokyoNight Night), and T3 Code (Zen Mode: Tokyo Drift)
+set -euo pipefail
+
+dotfiles_dir="${DOTFILES:-$HOME/dotfiles}"
+backup_file="$HOME/gnome-backup-before-tokyo-drift.dconf"
+theme_dir="$HOME/.themes/Tokyo-Drift-Glass"
+src_theme="$dotfiles_dir/.themes/Tokyo-Drift-Glass"
+gtk3_user_css="$HOME/.config/gtk-3.0/gtk.css"
+gtk4_user_css="$HOME/.config/gtk-4.0/gtk.css"
+pop_gtk3_resource="/usr/share/themes/Pop/gtk-3.0/gtk.gresource"
+pop_gtk4_resource="/usr/share/themes/Pop/gtk-4.0/gtk.gresource"
+pop_gtk2_dir="/usr/share/themes/Pop-dark/gtk-2.0"
+
+reload_ding() {
+  if pgrep -f '/ding@rastersoft\.com/ding\.js' >/dev/null 2>&1; then
+    pkill -TERM -f '/ding@rastersoft\.com/ding\.js' || true
+  fi
+}
+
+remove_legacy_tokyo_gtk_css() {
+  local target_file="$1"
+  if [[ -L "$target_file" ]]; then
+    local raw_link resolved_link
+    raw_link="$(readlink "$target_file" || true)"
+    resolved_link="$(readlink -f "$target_file" 2>/dev/null || true)"
+    if [[ "$raw_link" == *"gtk-tokyo-drift/"* || "$resolved_link" == *"gtk-tokyo-drift/"* ]]; then
+      rm -f "$target_file"
+    fi
+  fi
+}
+
+sync_file() {
+  local src="$1"
+  local dst="$2"
+  if [[ ! -f "$dst" ]] || ! cmp -s "$src" "$dst"; then
+    install -m 644 "$src" "$dst"
+  fi
+}
+
+if [[ "${1:-}" == "--restore" ]]; then
+  if [[ -f "$backup_file" ]]; then
+    dconf load /org/gnome/ < "$backup_file"
+    remove_legacy_tokyo_gtk_css "$gtk3_user_css"
+    remove_legacy_tokyo_gtk_css "$gtk4_user_css"
+    if command -v flatpak >/dev/null 2>&1; then
+      flatpak override --user --nofilesystem=~/.themes 2>/dev/null || true
+    fi
+    reload_ding
+    echo "Restored GNOME settings from $backup_file."
+  else
+    echo "No backup found at $backup_file" >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+# 1. Install Tokyo-Drift-Glass unified GNOME Shell + GTK3 + GTK4 theme.
+#    GTK loads ~/.themes/<Name> at GTK_STYLE_PROVIDER_PRIORITY_THEME (200),
+#    so app-level PRIORITY_APPLICATION (600) rules like Desktop Icons NG's
+#    transparent window.desktopwindow naturally win over theme defaults.
+if [[ -L "$theme_dir" ]]; then
+  rm -f "$theme_dir"
+fi
+mkdir -p "$theme_dir/gtk-3.0" "$theme_dir/gtk-4.0"
+ln -sfn "$src_theme/gnome-shell" "$theme_dir/gnome-shell"
+sync_file "$src_theme/index.theme" "$theme_dir/index.theme"
+sync_file "$src_theme/gtk-3.0/gtk.css" "$theme_dir/gtk-3.0/gtk.css"
+sync_file "$src_theme/gtk-3.0/gtk-dark.css" "$theme_dir/gtk-3.0/gtk-dark.css"
+sync_file "$src_theme/gtk-4.0/gtk.css" "$theme_dir/gtk-4.0/gtk.css"
+sync_file "$src_theme/gtk-4.0/gtk-dark.css" "$theme_dir/gtk-4.0/gtk-dark.css"
+
+if [[ -f "$pop_gtk3_resource" ]]; then
+  sync_file "$pop_gtk3_resource" "$theme_dir/gtk-3.0/gtk.gresource"
+fi
+if [[ -f "$pop_gtk4_resource" ]]; then
+  sync_file "$pop_gtk4_resource" "$theme_dir/gtk-4.0/gtk.gresource"
+fi
+if [[ -d "$pop_gtk2_dir" ]]; then
+  ln -sfn "$pop_gtk2_dir" "$theme_dir/gtk-2.0"
+fi
+
+# 2. Remove legacy Priority-800 GTK3 override (which overrode DING's
+#    transparent desktop window) and link only palette tokens for libadwaita GTK4.
+remove_legacy_tokyo_gtk_css "$gtk3_user_css"
+mkdir -p "$HOME/.config/gtk-4.0"
+ln -sfn "$dotfiles_dir/.config/gtk-tokyo-drift/gtk4-libadwaita-palette.css" "$gtk4_user_css"
+
+# Allow Flatpak GTK3 apps to read ~/.themes/Tokyo-Drift-Glass instead of
+# falling back to light Adwaita when gtk-theme is Tokyo-Drift-Glass.
+if command -v flatpak >/dev/null 2>&1; then
+  flatpak override --user --filesystem=~/.themes:ro 2>/dev/null || true
+fi
+
+# 3. Install Blur My Shell (GNOME 42 compatible build) if not installed yet
+bms_dir="$HOME/.local/share/gnome-shell/extensions/blur-my-shell@aunetx"
+if [[ ! -d "$bms_dir" ]]; then
+  tmp_zip="/tmp/blur-my-shell-g42.zip"
+  if curl -fsSL "https://extensions.gnome.org/download-extension/blur-my-shell@aunetx.shell-extension.zip?version_tag=42627" -o "$tmp_zip"; then
+    mkdir -p "$bms_dir"
+    unzip -oq "$tmp_zip" -d "$bms_dir"
+    rm -f "$tmp_zip"
+    echo "Installed Blur My Shell (GNOME 42 build) into $bms_dir"
+  fi
+fi
+
+# 4. Configure Blur My Shell (Panel + Overview + Dock frosted blur; App blur OFF for crisp X11 perf)
+if [[ -d "$bms_dir/schemas" ]]; then
+  glib-compile-schemas "$bms_dir/schemas" 2>/dev/null || true
+  dconf write /org/gnome/shell/extensions/blur-my-shell/sigma 28
+  dconf write /org/gnome/shell/extensions/blur-my-shell/brightness 0.65
+  dconf write /org/gnome/shell/extensions/blur-my-shell/panel/blur false
+  dconf write /org/gnome/shell/extensions/blur-my-shell/panel/static-blur true
+  dconf write /org/gnome/shell/extensions/blur-my-shell/panel/override-background false
+  dconf write /org/gnome/shell/extensions/blur-my-shell/panel/override-background-dynamically false
+  dconf write /org/gnome/shell/extensions/blur-my-shell/overview/blur true
+  dconf write /org/gnome/shell/extensions/blur-my-shell/dash-to-dock/blur true
+  dconf write /org/gnome/shell/extensions/blur-my-shell/applications/blur false
+fi
+
+# 5. Apply GTK & GNOME Shell User Theme live
+gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com 2>/dev/null || true
+gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
+gsettings set org.gnome.desktop.interface gtk-theme 'Tokyo-Drift-Glass'
+gsettings --schemadir /usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/schemas \
+  set org.gnome.shell.extensions.user-theme name 'Tokyo-Drift-Glass' 2>/dev/null || \
+  dconf write /org/gnome/shell/extensions/user-theme/name "'Tokyo-Drift-Glass'"
+
+# 6. Top bar polish: 40px bar, hide Activities text, keep clock + system menu + Space Bar 1..6
+dconf write /org/gnome/shell/extensions/just-perfection/panel-size 40
+dconf write /org/gnome/shell/extensions/just-perfection/activities-button false
+dconf write /org/gnome/shell/extensions/just-perfection/clock-menu true
+dconf write /org/gnome/shell/extensions/just-perfection/aggregate-menu true
+dconf write /org/gnome/shell/extensions/just-perfection/animation 4
+
+# Clean sequential workspace numbers (1, 2, 3, 4, 5, 6) & disable duplicate workspace-indicator
+dconf write /org/gnome/shell/extensions/space-bar/behavior/smart-workspace-names false
+dconf write /org/gnome/shell/extensions/space-bar/behavior/always-show-numbers true
+dconf reset /org/gnome/shell/extensions/space-bar/state/workspace-names-map 2>/dev/null || true
+gsettings set org.gnome.desktop.wm.preferences workspace-names "[]"
+gnome-extensions disable workspace-indicator@gnome-shell-extensions.gcampax.github.com 2>/dev/null || true
+
+# 7. Pop Shell tiling polish: 6px gaps + Tokyo Night #7aa2f7 active hint (instead of Pop orange)
+pop_schema_dir="/usr/share/gnome-shell/extensions/pop-shell@system76.com/schemas"
+if [[ -d "$pop_schema_dir" ]]; then
+  gsettings --schemadir "$pop_schema_dir" set org.gnome.shell.extensions.pop-shell gap-inner 6
+  gsettings --schemadir "$pop_schema_dir" set org.gnome.shell.extensions.pop-shell gap-outer 6
+  gsettings --schemadir "$pop_schema_dir" set org.gnome.shell.extensions.pop-shell hint-color-rgba "'rgba(122, 162, 247, 0.85)'"
+  gsettings --schemadir "$pop_schema_dir" set org.gnome.shell.extensions.pop-shell active-hint false
+  gsettings --schemadir "$pop_schema_dir" set org.gnome.shell.extensions.pop-shell active-hint-border-radius 10
+fi
+
+# 8. Enable blur-my-shell in enabled-extensions list (takes effect live on next Shell reload Alt+F2 -> r)
+python3 - <<'PY'
+import ast, subprocess
+cur = ast.literal_eval(subprocess.check_output(["gsettings", "get", "org.gnome.shell", "enabled-extensions"], text=True).strip())
+for ext in ["blur-my-shell@aunetx", "appindicator-visibility@elhaam.local"]:
+    if ext not in cur:
+        cur.append(ext)
+subprocess.check_call(["gsettings", "set", "org.gnome.shell", "enabled-extensions", repr(cur)])
+PY
+
+# 9. Floating pill dock (auto-hide)
+dconf write /org/gnome/shell/extensions/dash-to-dock/extend-height false 2>/dev/null || true
+dconf write /org/gnome/shell/extensions/dash-to-dock/dock-fixed false 2>/dev/null || true
+
+# 10. Reload Desktop Icons NG so running ding.js drops any stale Priority-800 CSS
+reload_ding
+
+echo "Tokyo Drift Liquid Glass applied cleanly from $dotfiles_dir."
