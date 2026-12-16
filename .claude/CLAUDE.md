@@ -1,3 +1,9 @@
+## Neon review before publication
+
+Follow `~/.agents/skills/neon-review/SKILL.md` before uploading, updating, or publishing any Postplan, including draft uploads and pages Antigravity Neon wrote. Follow it for other reader-facing prose too, unless Antigravity Neon wrote the entire final text. Outside Postplan, internal notes, routine progress updates, operational receipts, and the review itself are exempt.
+
+Keep each draft private until a separate, fresh Antigravity Neon review gives it at least 9.5/10 for readability and at least 9.5/10 for comprehension. Never score your own work, even when running on Neon. Repeat Neon review after any edit.
+
 ## Explaining workflows
 
 Prefer a concise inline Mermaid `stateDiagram-v2` when it helps explain a workflow, lifecycle, or state change. Write it directly in chat. Invoke the `show-me` skill only when the user explicitly requests that skill. Skip automatic visual walkthroughs for routine updates and shipping receipts. Honor the user's requested format.
