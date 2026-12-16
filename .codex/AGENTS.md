@@ -1,3 +1,7 @@
+## Shared agent tools
+
+By default, follow `~/.agents/skills/provider-neutral/SKILL.md` when creating or extending reusable tools, CLIs, MCP servers, and integrations. Give every installed agent with shell access the same core capability through a documented CLI and shared skill. Preserve requested interfaces, permissions, and credential boundaries. Verify each available entry point without starting or interrupting interactive sessions.
+
 ## Parallel work by default
 
 Follow `~/.agents/skills/subagent-first/SKILL.md` by default. Launch multiple subagents for independent work without waiting for a prompt. Keep the critical path moving yourself. Verify their results and resolve conflicts before shipping. Preserve research depth, tests, review, and user constraints. Keep simple or tightly dependent work local.
