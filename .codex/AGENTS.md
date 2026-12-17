@@ -14,7 +14,7 @@ By default, follow `~/.agents/skills/provider-neutral/SKILL.md` when creating or
 
 ## Parallel work by default
 
-Follow `~/.agents/skills/subagent-first/SKILL.md` by default. Launch multiple subagents for independent work without waiting for a prompt. Keep the critical path moving yourself. Verify their results and resolve conflicts before shipping. Preserve research depth, tests, review, and user constraints. Keep simple or tightly dependent work local.
+As the parent, follow `~/.agents/skills/subagent-first/SKILL.md` by default. Launch multiple subagents as soon as independent work is ready, without waiting for a prompt. Reassess when workers finish, dependencies clear or a long wait begins. Use available capacity within `~/.agents/skills/laptop-compute-caps/SKILL.md` across the whole team. Own decisions, integration and verification. Keep trivial or strictly dependent work local.
 
 ## Chat access
 
@@ -36,7 +36,7 @@ Keep Codex fast mode disabled. Do not enable fast mode, set `service_tier` to `f
 
 Remote compute is off by default. Never install or launch boxes.dev or wake any of its machines. Agent 37 requires Elhaam's explicit permission for each specific run, including submitting work to an existing instance, starting one, or resuming one. This applies to delegated work, retries that start another run, and scheduled jobs. Account setup and earlier approvals do not authorize a run.
 
-For heavy local work, follow `~/.agents/skills/laptop-compute-caps/SKILL.md`. Keep whole-machine CPU at or below 50% and RAM at or below 70%.
+For heavy local work, follow `~/.agents/skills/laptop-compute-caps/SKILL.md`. Use the active whole-machine tier, including the progressive away limits and immediate reduction on return.
 
 ## Claude usage
 
