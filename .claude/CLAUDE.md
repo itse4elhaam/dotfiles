@@ -8,6 +8,10 @@ Keep each draft private until a separate, fresh Antigravity Neon review gives it
 
 Prefer a concise inline Mermaid `stateDiagram-v2` when it helps explain a workflow, lifecycle, or state change. Write it directly in chat. Invoke the `show-me` skill only when the user explicitly requests that skill. Skip automatic visual walkthroughs for routine updates and shipping receipts. Honor the user's requested format.
 
+## Parallel work by default
+
+As the parent, follow `~/.agents/skills/subagent-first/SKILL.md` by default. Launch multiple subagents as soon as independent work is ready, without waiting for a prompt. Reassess when workers finish, dependencies clear or a long wait begins. Use available capacity within `~/.agents/skills/laptop-compute-caps/SKILL.md` across the whole team. Own decisions, integration and verification. Keep trivial or strictly dependent work local.
+
 ## Shared agent tools
 
 By default, follow `~/.agents/skills/provider-neutral/SKILL.md` when creating or extending reusable tools, CLIs, MCP servers, and integrations. Give every installed agent with shell access the same core capability through a documented CLI and shared skill. Preserve requested interfaces, permissions, and credential boundaries. Verify each available entry point without starting or interrupting interactive sessions.
@@ -24,7 +28,7 @@ Never enable screen readers, Orca, speech-dispatcher, accessibility speech, or d
 
 Remote compute is off by default. Never install or launch boxes.dev or wake any of its machines. Agent 37 requires Elhaam's explicit permission for each specific run, including submitting work to an existing instance, starting one, or resuming one. This applies to delegated work, retries that start another run, and scheduled jobs. Account setup and earlier approvals do not authorize a run.
 
-For heavy local work, follow `~/.agents/skills/laptop-compute-caps/SKILL.md`. Keep whole-machine CPU at or below 50% and RAM at or below 70%.
+For heavy local work, follow `~/.agents/skills/laptop-compute-caps/SKILL.md`. Stay within 50% CPU and 70% RAM at the desk, and use the higher away tiers only when that skill allows them. On return, CPU drops back to 50% but a running job keeps its starting RAM cap, so size away-mode memory for that.
 
 ## Claude usage
 
