@@ -1,0 +1,15 @@
+#!/bin/bash
+# Link every drop-in in this folder into ~/.config/systemd/user/<unit>.d/ and
+# reload the user manager. Safe to re-run. Reload doesn't restart any unit.
+set -euo pipefail
+
+src_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+
+for dropin in "$src_dir"/*.d/*.conf; do
+  rel="${dropin#"$src_dir"/}"
+  mkdir -p "$unit_dir/$(dirname "$rel")"
+  ln -sfn "$dropin" "$unit_dir/$rel"
+  echo "linked $unit_dir/$rel"
+done
+systemctl --user daemon-reload
