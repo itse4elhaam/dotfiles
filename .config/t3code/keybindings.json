@@ -1,11 +1,11 @@
 [
   {
-    "key": "ctrl+tab",
+    "key": "ctrl+`",
     "command": "thread.recent.next",
     "when": "isDesktop"
   },
   {
-    "key": "ctrl+shift+tab",
+    "key": "ctrl+shift+`",
     "command": "thread.recent.previous",
     "when": "isDesktop"
   },
@@ -468,10 +468,6 @@
     "when": "!terminalFocus"
   },
   {
-    "key": "ctrl+alt+h",
-    "command": "sidebar.toggle"
-  },
-  {
     "key": "mod+alt+]",
     "command": "composer.increaseEffort",
     "when": "!terminalFocus && !previewFocus"
@@ -505,5 +501,9 @@
     "key": "mod+alt+q",
     "command": "chat.citeSelection",
     "when": "!terminalFocus"
+  },
+  {
+    "key": "ctrl+tab",
+    "command": "sidebar.toggle"
   }
 ]
