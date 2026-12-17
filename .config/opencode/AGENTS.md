@@ -46,4 +46,4 @@ Never enable screen readers, Orca, speech-dispatcher, accessibility speech, or d
 
 Remote compute is off by default. Never install or launch boxes.dev or wake any of its machines. Agent 37 requires Elhaam's explicit permission for each specific run, including submitting work to an existing instance, starting one, or resuming one. This applies to delegated work, retries that start another run, and scheduled jobs. Account setup and earlier approvals do not authorize a run.
 
-For heavy local work, follow `~/.agents/skills/laptop-compute-caps/SKILL.md`. Use the active whole-machine tier, including the progressive away limits and immediate reduction on return.
+For heavy local work, follow `~/.agents/skills/laptop-compute-caps/SKILL.md`. Stay within 50% CPU and 70% RAM at the desk, and use the higher away tiers only when that skill allows them. On return, CPU drops back to 50% but a running job keeps its starting RAM cap, so size away-mode memory for that.
