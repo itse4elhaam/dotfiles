@@ -1,5 +1,39 @@
 [
   {
+    "key": "ctrl+tab",
+    "command": "thread.recent.next",
+    "when": "isDesktop"
+  },
+  {
+    "key": "ctrl+shift+tab",
+    "command": "thread.recent.previous",
+    "when": "isDesktop"
+  },
+  {
+    "key": "escape",
+    "command": "thread.stop",
+    "when": "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))"
+  },
+  {
+    "key": "mod+enter",
+    "command": "composer.sendAndNextThread",
+    "when": "composerFocus && !draftThreadRoute && !turnRunning"
+  },
+  {
+    "key": "mod+alt+e",
+    "command": "rightPanel.toggleMaximized"
+  },
+  {
+    "key": "ctrl+alt+[",
+    "command": "terminal.previous",
+    "when": "terminalFocus && !isMac"
+  },
+  {
+    "key": "ctrl+alt+]",
+    "command": "terminal.next",
+    "when": "terminalFocus && !isMac"
+  },
+  {
     "key": "mod+f",
     "command": "preview.find",
     "when": "previewFocus"
@@ -21,7 +55,7 @@
     "command": "workspace.focusPrevious"
   },
   {
-    "key": "altright",
+    "key": "ctrl+space",
     "command": "composer.dictation",
     "when": "!terminalFocus"
   },
@@ -37,20 +71,21 @@
   },
   {
     "key": "mod+j",
-    "command": "terminal.toggle"
+    "command": "terminal.toggle",
+    "when": "!terminalFocus"
   },
   {
-    "key": "mod+d",
+    "key": "mod+shift+e",
     "command": "terminal.split",
     "when": "terminalFocus"
   },
   {
-    "key": "mod+n",
+    "key": "mod+shift+n",
     "command": "terminal.new",
     "when": "terminalFocus"
   },
   {
-    "key": "mod+w",
+    "key": "mod+shift+w",
     "command": "terminal.close",
     "when": "terminalFocus"
   },
@@ -367,12 +402,12 @@
   {
     "key": "mod+shift+3",
     "command": "usage.period.month",
-    "when": "usagePageOpen"
+    "when": "usagePageOpen && !isMac"
   },
   {
     "key": "mod+shift+4",
     "command": "usage.period.quarter",
-    "when": "usagePageOpen"
+    "when": "usagePageOpen && !isMac"
   },
   {
     "key": "alt+arrowup",
@@ -420,8 +455,7 @@
   },
   {
     "key": "ctrl+alt+j",
-    "command": "terminal.toggle",
-    "when": "!terminalFocus && !previewFocus"
+    "command": "terminal.toggle"
   },
   {
     "key": "ctrl+alt+k",
@@ -434,7 +468,7 @@
     "when": "!terminalFocus"
   },
   {
-    "key": "mod+tab",
+    "key": "ctrl+alt+h",
     "command": "sidebar.toggle"
   },
   {
@@ -446,5 +480,30 @@
     "key": "mod+alt+[",
     "command": "composer.decreaseEffort",
     "when": "!terminalFocus && !previewFocus"
+  },
+  {
+    "key": "alt+k",
+    "command": "thread.previousTurn",
+    "when": "!terminalFocus && !editableFocus"
+  },
+  {
+    "key": "alt+j",
+    "command": "thread.nextTurn",
+    "when": "!terminalFocus && !editableFocus"
+  },
+  {
+    "key": "mod+alt+u",
+    "command": "thread.toggleRead",
+    "when": "!terminalFocus"
+  },
+  {
+    "key": "mod+alt+o",
+    "command": "thread.popout",
+    "when": "!terminalFocus"
+  },
+  {
+    "key": "mod+alt+q",
+    "command": "chat.citeSelection",
+    "when": "!terminalFocus"
   }
 ]
