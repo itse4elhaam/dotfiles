@@ -1,0 +1,9 @@
+[Unit]
+Description=Recreate RAM build cache dirs in /dev/shm/build (ram-build-cache)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-tmpfiles --user --create --prefix=/dev/shm/build
+
+[Install]
+WantedBy=default.target

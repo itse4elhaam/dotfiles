@@ -1,0 +1,48 @@
+#!/bin/bash
+# Put a Next.js project's .next/cache in the RAM build cache (/dev/shm/build/next/<name>).
+#   ram-next-cache [dir]            link <dir>/.next/cache into RAM (default: current dir)
+#   ram-next-cache --replace [dir]  same, when an on-disk cache exists: it is set aside as
+#                                   .next/cache.on-disk (kept, never deleted)
+#   ram-next-cache --undo [dir]     back to an on-disk .next/cache (restores cache.on-disk if kept)
+# Stop the project's dev server first. Reboot empties the RAM copy; Next rebuilds it.
+# Each linked project gets a tmpfiles line; ram-build-cache-dirs.service recreates its RAM folder at login.
+set -euo pipefail
+root=/dev/shm/build
+reg="${XDG_CONFIG_HOME:-$HOME/.config}/user-tmpfiles.d/ram-build-cache-next.conf"
+mode=link
+case ${1:-} in
+  --replace) mode=replace; shift ;;
+  --undo) mode=undo; shift ;;
+  -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+esac
+proj=$(realpath -- "${1:-.}")
+cache="$proj/.next/cache"
+die() { echo "ram-next-cache: $*" >&2; exit 1; }
+
+grep -qs '"next"' "$proj/package.json" || die "$proj is not a Next.js project (no \"next\" in package.json)"
+name="$(basename -- "$proj")-$(printf '%s' "$proj" | sha1sum | cut -c1-8)"
+target="$root/next/$name"
+
+if [[ $mode == undo ]]; then
+  [[ -L $cache ]] || die "$cache is not linked into RAM"
+  rm -f -- "$cache"   # the symlink only; the RAM copy goes at reboot
+  if [[ -d $proj/.next/cache.on-disk ]]; then mv -- "$proj/.next/cache.on-disk" "$cache"; else mkdir -p -- "$cache"; fi
+  if [[ -f $reg ]]; then grep -vxF -- "d $target 0700 - - -" "$reg" > "$reg.tmp" || true; mv -- "$reg.tmp" "$reg"; fi
+  echo "$cache is on disk again"
+  exit 0
+fi
+
+mountpoint -q "$root" || die "$root is not mounted; run ~/dotfiles/apps/ram-build-cache/install"
+if [[ -L $cache ]]; then
+  [[ $(readlink -- "$cache") == "$target" ]] || die "$cache already links to $(readlink -- "$cache")"
+elif [[ -e $cache ]]; then
+  [[ $mode == replace ]] || die "$cache exists on disk; rerun with --replace to set it aside as cache.on-disk"
+  [[ ! -e $proj/.next/cache.on-disk ]] || die "$proj/.next/cache.on-disk already exists; move it first"
+  mv -- "$cache" "$proj/.next/cache.on-disk"
+fi
+mkdir -p -- "$target" "$proj/.next"
+[[ -L $cache ]] || ln -s -- "$target" "$cache"
+mkdir -p -- "$(dirname -- "$reg")"
+touch -- "$reg"
+grep -qxF -- "d $target 0700 - - -" "$reg" || echo "d $target 0700 - - -" >> "$reg"
+echo "$cache -> $target (RAM, emptied at reboot)"
