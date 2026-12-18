@@ -74,3 +74,7 @@ interaction yourself and verify the fix there afterward. Match the reported
 viewport, zoom, panel mode, and window-controls overlay state when relevant;
 a wide browser view can miss a desktop bug in the narrower sheet layout.
 Keep the durable theme CSS and helpers in this dotfiles checkout.
+
+## Desktop notifications
+
+Do Not Disturb must win over every notification. Call bare `notify-send`: `scripts/notify-send` is linked as `~/.local/bin/notify-send` (by `dev-setup/runs/notify-dnd.sh`) and downgrades critical urgency and drops sounds while DND is on. Don't call libnotify or the `org.freedesktop.Notifications` D-Bus API with critical urgency directly, since that bypasses the shim and GNOME shows critical banners even in DND.

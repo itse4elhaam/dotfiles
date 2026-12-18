@@ -1,0 +1,99 @@
+#!/bin/bash
+# notify-send shim: Do Not Disturb wins over every notification.
+#
+# GNOME still shows a banner for urgency=critical notifications while Do Not
+# Disturb is on (org.gnome.desktop.notifications show-banners = false). This
+# shim is linked as ~/.local/bin/notify-send, which comes before /usr/bin on
+# both the login PATH and the systemd user PATH, so every script that calls
+# bare `notify-send` goes through it.
+#
+# While DND is on it:
+#   - downgrades critical urgency (-u, -uX, --urgency X, --urgency=X, and
+#     byte/int/uint urgency hints) to normal,
+#   - drops sound-name / sound-file hints and adds suppress-sound.
+# The notification still lands in the tray history. With DND off the
+# arguments pass through unchanged.
+#
+# If the DND state can't be read, the shim assumes DND is on: a quiet tray
+# entry is a safer failure than a banner.
+#
+# Overrides (for tests):
+#   NOTIFY_SEND_REAL  real binary (default /usr/bin/notify-send)
+#   NOTIFY_DND        on|off, skips the gsettings lookup
+set -uo pipefail
+
+real="${NOTIFY_SEND_REAL:-/usr/bin/notify-send}"
+self="$(readlink -f -- "${BASH_SOURCE[0]}")"
+if [[ "$(readlink -f -- "$real" 2>/dev/null)" == "$self" ]]; then
+    echo "notify-send shim: NOTIFY_SEND_REAL points back at the shim" >&2
+    exit 1
+fi
+
+dnd_on() {
+    case "${NOTIFY_DND:-}" in
+        on) return 0 ;;
+        off) return 1 ;;
+    esac
+    local banners
+    banners="$(gsettings get org.gnome.desktop.notifications show-banners 2>/dev/null)" || return 0
+    [[ "$banners" != "true" ]]
+}
+
+if ! dnd_on; then
+    exec "$real" "$@"
+fi
+
+# Rewrite one hint (TYPE:NAME:VALUE). Prints the new hint, or nothing to drop it.
+rewrite_hint() {
+    local hint="$1" name
+    name="$(cut -d: -f2 <<<"$hint")"
+    case "$name" in
+        urgency) [[ "${hint##*:}" == 2 ]] && printf '%s\n' "${hint%:*}:1" || printf '%s\n' "$hint" ;;
+        sound-name | sound-file | suppress-sound) ;;
+        *) printf '%s\n' "$hint" ;;
+    esac
+}
+
+downgrade() {
+    if [[ "$1" == critical || "$1" == 2 ]]; then echo normal; else echo "$1"; fi
+}
+
+out=()
+while (($#)); do
+    arg="$1"
+    shift
+    case "$arg" in
+        --)
+            out+=("$arg" "$@")
+            break
+            ;;
+        -u | --urgency)
+            out+=("$arg")
+            if (($#)); then out+=("$(downgrade "$1")"); shift; fi
+            ;;
+        --urgency=*) out+=("--urgency=$(downgrade "${arg#--urgency=}")") ;;
+        -u?*) out+=("-u$(downgrade "${arg#-u}")") ;;
+        -h | --hint)
+            if (($#)); then
+                hint="$(rewrite_hint "$1")"
+                shift
+                [[ -n "$hint" ]] && out+=("$arg" "$hint")
+            fi
+            ;;
+        --hint=*)
+            hint="$(rewrite_hint "${arg#--hint=}")"
+            [[ -n "$hint" ]] && out+=("--hint=$hint")
+            ;;
+        -h?*)
+            hint="$(rewrite_hint "${arg#-h}")"
+            [[ -n "$hint" ]] && out+=("-h$hint")
+            ;;
+        -t | --expire-time | -a | --app-name | -i | --icon | -c | --category | -A | --action | -r | --replace-id)
+            out+=("$arg")
+            if (($#)); then out+=("$1"); shift; fi
+            ;;
+        *) out+=("$arg") ;;
+    esac
+done
+
+exec "$real" --hint=boolean:suppress-sound:true "${out[@]}"
