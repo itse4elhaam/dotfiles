@@ -1,0 +1,15 @@
+# RAM build cache: a size-capped tmpfs for package caches, Next.js caches and
+# test-database scratch. Everything here is lost on reboot. Caches only, never data.
+# Installed by ~/dotfiles/apps/ram-build-cache/install.
+[Unit]
+Description=RAM build cache (12 GiB tmpfs, caches only, lost on reboot)
+Documentation=file:///home/elhaam/dotfiles/apps/ram-build-cache/install
+
+[Mount]
+What=tmpfs
+Where=/dev/shm/build
+Type=tmpfs
+Options=size=12G,mode=0700,uid=1000,gid=1000,nosuid,nodev,noatime
+
+[Install]
+WantedBy=local-fs.target

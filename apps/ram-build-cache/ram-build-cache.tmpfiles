@@ -1,0 +1,6 @@
+# Recreated at every login (systemd-tmpfiles --user) inside the RAM build cache mount.
+d /dev/shm/build/npm 0700 - - -
+d /dev/shm/build/yarn 0700 - - -
+d /dev/shm/build/pnpm-store 0700 - - -
+d /dev/shm/build/next 0700 - - -
+d /dev/shm/build/testdb 0700 - - -

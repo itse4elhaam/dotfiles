@@ -1,0 +1,84 @@
+#!/bin/bash
+# RAM build cache: a 12 GiB tmpfs at /dev/shm/build for package caches,
+# Next.js caches and test-database scratch. Safe to re-run.
+#   install              set everything up (asks sudo via t3-sudo's password file or a tty)
+#   install --uninstall  undo every step (caches go back to their on-disk defaults)
+# What it does:
+#   system: dev-shm-build.mount (tmpfs, size=12G, owned by you), enabled at boot.
+#   user:   ~/.config/user-tmpfiles.d/ram-build-cache.conf recreates the cache dirs at login;
+#           cache lines in ~/.npmrc (npm and bun both read it), ~/.yarnrc and
+#           ~/.config/pnpm/config.yaml;
+#           `ram-next-cache` on PATH (links a project's .next/cache into the mount).
+# Reboot empties the mount. Only caches and throwaway test databases live there; never data.
+# RAM budget: 12 GiB here + 16 GiB /dev/shm/media + ~25 GiB desktop = the 85% (53 GiB) cap.
+set -euo pipefail
+[[ $EUID -ne 0 ]] || { echo 'Run as your normal user, not root.' >&2; exit 1; }
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+root=/dev/shm/build
+unit=dev-shm-build.mount
+tmpfiles_dir="${XDG_CONFIG_HOME:-$HOME/.config}/user-tmpfiles.d"
+pnpm_cfg="${XDG_CONFIG_HOME:-$HOME/.config}/pnpm/config.yaml"
+begin='# >>> ram-build-cache (dotfiles/apps/ram-build-cache)'
+end='# <<< ram-build-cache'
+pwfile="$HOME/.t3/userdata/.secrets/sudo-password"
+
+S() {
+  if sudo -n true 2>/dev/null; then sudo "$@"
+  elif [[ -r $pwfile ]]; then sudo -S -p '' "$@" < "$pwfile"
+  else sudo "$@"; fi
+}
+
+# set_block <file> <text>: append <text> between the markers, once.
+set_block() {
+  local f=$1 text=$2
+  mkdir -p "$(dirname -- "$f")"
+  touch "$f"
+  grep -qxF -- "$begin" "$f" && return 0
+  printf '%s\n%s\n%s\n' "$begin" "$text" "$end" >> "$f"
+}
+# drop_block <file>: remove the marked block.
+drop_block() {
+  local f=$1 tmp
+  [[ -f $f ]] || return 0
+  tmp=$(mktemp)
+  awk -v b="$begin" -v e="$end" '$0 == b {skip = 1; next} skip && $0 == e {skip = 0; next} !skip' "$f" > "$tmp"
+  cat "$tmp" > "$f"; rm -f "$tmp"
+}
+
+cache_files=("$HOME/.npmrc" "$HOME/.yarnrc" "$pnpm_cfg")
+
+if [[ ${1:-} == --uninstall ]]; then
+  for f in "${cache_files[@]}"; do drop_block "$f"; done
+  rm -f "$tmpfiles_dir/ram-build-cache.conf" "$HOME/.local/bin/ram-next-cache"
+  S systemctl disable --now "$unit" 2>/dev/null || true
+  S rm -f "/etc/systemd/system/$unit"
+  S systemctl daemon-reload
+  echo "ram-build-cache removed. Caches are back on disk. Projects linked by ram-next-cache keep"
+  echo "their .next/cache symlink; run 'ram-next-cache --undo <dir>' in each (listed in"
+  echo "$tmpfiles_dir/ram-build-cache-next.conf)."
+  exit 0
+fi
+
+# System side: the size-capped tmpfs, mounted at boot.
+S install -D -m 644 "$here/$unit" "/etc/systemd/system/$unit"
+S systemctl daemon-reload
+S systemctl enable "$unit"
+if ! mountpoint -q "$root"; then
+  [[ ! -e $root ]] || [[ -z $(ls -A "$root" 2>/dev/null) ]] \
+    || { echo "$root already holds files; move them before mounting over it." >&2; exit 1; }
+  S systemctl start "$unit"
+fi
+
+# User side: cache dirs at every login, then point each package manager at them.
+install -D -m 644 "$here/ram-build-cache.tmpfiles" "$tmpfiles_dir/ram-build-cache.conf"
+systemd-tmpfiles --user --create "$tmpfiles_dir/ram-build-cache.conf"
+set_block "$HOME/.npmrc" "cache=$root/npm"
+set_block "$HOME/.yarnrc" "cache-folder \"$root/yarn\""
+set_block "$pnpm_cfg" "storeDir: $root/pnpm-store"
+install -d "$HOME/.local/bin"
+ln -sfn "$here/ram-next-cache" "$HOME/.local/bin/ram-next-cache"
+
+findmnt -no TARGET,SIZE,USED,OPTIONS "$root"
+echo "npm and bun: $(npm config get cache 2>/dev/null)"
+echo "yarn: $(yarn cache dir 2>/dev/null | tail -1)"
+echo "pnpm: $(pnpm store path 2>/dev/null | tail -1)"
