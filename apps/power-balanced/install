@@ -1,0 +1,64 @@
+#!/bin/bash
+# Keep system76-power on Balanced, with system76-power as the only power manager. Safe to re-run.
+#   install              apply (asks sudo via t3-sudo's password file or a tty)
+#   install --uninstall  undo: Performance on AC again and TLP back on
+# What it does (19 Dec 2026, approved by Elhaam):
+#   - Disables ac-performance.service (forced Performance on AC) and renames its udev trigger
+#     /etc/udev/rules.d/99-ac-performance.rules to .rules.disabled. Both files are kept.
+#   - Turns TLP off: /etc/tlp.d/99-off-system76-power.conf (TLP_ENABLE=0) makes its udev,
+#     sleep and NetworkManager hooks no-ops; tlp.service is disabled and masked.
+#     /etc/tlp.conf and the other /etc/tlp.d files stay as they are.
+#   - Sets the Balanced profile. The daemon starts in Balanced at boot, and nothing changes
+#     it on AC replug once the two above are off. GNOME still drops to power-saver on low battery.
+# Touchpad: TLP's RUNTIME_PM_DENYLIST="00:15.0" (/etc/tlp.d/90-elan-i2c.conf) only stopped TLP
+# from autosuspending the touchpad's I2C controller. /etc/udev/rules.d/85-elan-i2c-no-autosuspend.rules
+# (scripts/85-elan-i2c-no-autosuspend.rules) keeps it at power/control=on without TLP; this
+# script installs it if missing and checks the value.
+set -euo pipefail
+[[ $EUID -ne 0 ]] || { echo 'Run as your normal user, not root.' >&2; exit 1; }
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo=$(cd -- "$here/../.." && pwd)
+rule=/etc/udev/rules.d/99-ac-performance.rules
+tlp_off=/etc/tlp.d/99-off-system76-power.conf
+touch_rule=/etc/udev/rules.d/85-elan-i2c-no-autosuspend.rules
+pwfile="$HOME/.t3/userdata/.secrets/sudo-password"
+
+S() {
+  if sudo -n true 2>/dev/null; then sudo "$@"
+  elif [[ -r $pwfile ]]; then sudo -S -p '' "$@" < "$pwfile"
+  else sudo "$@"; fi
+}
+
+if [[ ${1:-} == --uninstall ]]; then
+  S rm -f "$tlp_off"
+  S systemctl unmask tlp.service
+  S systemctl enable --now tlp.service
+  [[ ! -e $rule.disabled ]] || S mv "$rule.disabled" "$rule"
+  S udevadm control --reload-rules
+  [[ ! -e /etc/systemd/system/ac-performance.service ]] || S systemctl enable --now ac-performance.service
+  system76-power profile 2>/dev/null | sed -n 1p
+  exit 0
+fi
+
+# 1. Stop forcing Performance on AC.
+if [[ -e /etc/systemd/system/ac-performance.service ]]; then
+  S systemctl disable ac-performance.service 2>/dev/null || true
+fi
+[[ ! -e $rule ]] || S mv "$rule" "$rule.disabled"
+# 2. Touchpad I2C controller stays out of runtime PM without TLP.
+[[ -e $touch_rule ]] || S install -m 644 "$repo/scripts/85-elan-i2c-no-autosuspend.rules" "$touch_rule"
+S udevadm control --reload-rules
+S udevadm trigger --action=change --subsystem-match=pci --sysname-match=0000:00:15.0
+# 3. TLP off, system76-power in charge.
+tmp=$(mktemp)
+printf '%s\n' '# Off: system76-power manages power on this laptop (dotfiles/apps/power-balanced).' \
+  '# Undo: ~/dotfiles/apps/power-balanced/install --uninstall' 'TLP_ENABLE=0' > "$tmp"
+S install -m 644 "$tmp" "$tlp_off"; rm -f "$tmp"
+S systemctl disable --now tlp.service 2>/dev/null || true   # its stop hook exits 1 once TLP_ENABLE=0
+S systemctl mask tlp.service
+S systemctl reset-failed tlp.service 2>/dev/null || true
+# 4. Balanced now.
+system76-power profile balanced
+system76-power profile 2>/dev/null | sed -n 1p
+echo "tlp.service: $(systemctl is-enabled tlp.service 2>/dev/null || true); ac-performance: $(systemctl is-enabled ac-performance.service 2>/dev/null || true)"
+echo "touchpad I2C 00:15.0 power/control: $(cat /sys/bus/pci/devices/0000:00:15.0/power/control 2>/dev/null || echo '?')"
