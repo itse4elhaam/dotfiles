@@ -46,6 +46,12 @@ BRANCH = "patches"
 TESTS = [
     "src/components/ComposerPromptEditorTiptap.wysiwyg.browser.test.tsx",
     "src/components/ComposerPromptEditorTiptap.input.browser.test.tsx",
+    # Vim mode in the composer: the fork's own cases (his Neovim mappings, Enter-to-send,
+    # Ctrl+I in insert mode, unnamedplus, desktop menu keys), upstream PR #54686's suite,
+    # and the Vim engine's conformance suite.
+    "src/composer-vim.fork.browser.test.tsx",
+    "src/composer-vim.browser.test.tsx",
+    "src/vim/vimEngine.conformance.browser.test.ts",
 ]
 
 
