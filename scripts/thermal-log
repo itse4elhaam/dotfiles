@@ -1,0 +1,521 @@
+#!/usr/bin/env python3
+"""Durable CPU/NVMe temperature log for this laptop, plus a summary CLI.
+
+    thermal-log now                  # live reading (works without the daemon) + logger health
+    thermal-log summary [--since 24h] # averages, time above 85/88/91/96 C, throttling, peaks
+    thermal-log peaks [--since 7d] [--over 88] [--top 15]   # hot episodes with the jobs running
+    thermal-log daemon               # run by thermal-log.service
+    Add --json to now/summary/peaks for machine-readable stdout.
+
+The daemon probes the CPU package temperature every 5 s and keeps the window's
+maximum, so short spikes between rows are not lost. Every 30 s it builds one row:
+
+    t        unix time (s)              pk/pkx  package temp now / max over the window (C)
+    cx/cl    hottest core temp / label  nc/nx   NVMe composite / controller (C)
+    fan      ACPI fan cooling state     mhz/mhzx average / max CPU clock (MHz)
+    busy     machine CPU % over window  l1      1-min load average
+    thr      package thermal-throttle events in the window (PROCHOT / TjMax hits)
+    tier     away-mode compute tier     sc      active capped-*.scope names
+    ac       1 on AC power
+
+Power settings (PL1/PL2 from intel-rapl-mmio, EPP, governor, no_turbo) are written
+as a {"ev":"config"} line at start and whenever they change, so a cooling fix can be
+compared before/after.
+
+SSD cost: rows are buffered in RAM and appended in one write every 5 min (~170 B a
+row, about 0.5 MB a day). The latest unflushed rows are mirrored to /dev/shm so the
+CLI always sees them. The log rotates at 4 MiB into gzip files; rotated files older
+than RETENTION_DAYS (180) are deleted.
+
+Logs: ~/.local/state/thermal-log/temps.jsonl (+ temps-*.jsonl.gz). Daemon diagnostics
+go to the journal: journalctl --user -u thermal-log.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import gzip
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+VERSION = "1.0.0"
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "thermal-log"
+LOG = STATE_DIR / "temps.jsonl"
+SHM = Path(f"/dev/shm/thermal-log-{os.getuid()}.jsonl")
+PROBE_S = 5
+ROW_S = 30
+FLUSH_ROWS = 10
+TIER_EVERY_S = 60
+ROTATE_BYTES = 4 << 20
+RETENTION_DAYS = 180
+THRESHOLDS = (85, 88, 91, 96)
+DETECT_AWAY = Path.home() / ".agents/skills/away-mode-max-compute/scripts/detect_away.py"
+NIGHTWATCH_LOG = STATE_DIR.parent / "nightwatch" / "thermal-events.log"
+CAPPED_ROOT = Path(f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service")
+
+
+def log(msg: str) -> None:
+    print(f"thermal-log {VERSION}: {msg}", file=sys.stderr, flush=True)
+
+
+def read_int(path: str | Path) -> int | None:
+    try:
+        return int(Path(path).read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def read_str(path: str | Path) -> str | None:
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return None
+
+
+# ---------- sensors ----------
+
+def hwmon_dirs() -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for h in glob.glob("/sys/class/hwmon/hwmon*"):
+        name = read_str(f"{h}/name")
+        if name:
+            out.setdefault(name, []).append(h)
+    return out
+
+
+class Sensors:
+    """Resolves sensor paths once; re-resolves if a read fails (hwmon numbers can move)."""
+
+    def __init__(self) -> None:
+        self.resolve()
+
+    def resolve(self) -> None:
+        dirs = hwmon_dirs()
+        self.pkg: str | None = None
+        self.cores: list[tuple[str, str]] = []
+        for h in dirs.get("coretemp", []):
+            for lab in sorted(glob.glob(f"{h}/temp*_label")):
+                label = read_str(lab) or ""
+                inp = lab.replace("_label", "_input")
+                if label.startswith("Package"):
+                    self.pkg = inp
+                elif label.startswith("Core"):
+                    self.cores.append((label.split()[-1], inp))
+        self.nvme_c = self.nvme_x = None
+        for h in dirs.get("nvme", [])[:1]:
+            for lab in sorted(glob.glob(f"{h}/temp*_label")):
+                label = read_str(lab) or ""
+                inp = lab.replace("_label", "_input")
+                if label == "Composite":
+                    self.nvme_c = inp
+                elif label == "Sensor 2":
+                    self.nvme_x = inp
+        self.fan = None
+        for cd in glob.glob("/sys/class/thermal/cooling_device*"):
+            if read_str(f"{cd}/type") == "Fan":
+                self.fan = f"{cd}/cur_state"
+        self.freqs = sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq"))
+        self.throttle = "/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_count"
+
+    @staticmethod
+    def c(path: str | None) -> float | None:
+        v = read_int(path) if path else None
+        return None if v is None else round(v / 1000, 1)
+
+    def pkg_temp(self) -> float | None:
+        v = self.c(self.pkg)
+        if v is None:
+            self.resolve()
+            v = self.c(self.pkg)
+        return v
+
+    def hottest_core(self) -> tuple[float | None, str | None]:
+        best: tuple[float | None, str | None] = (None, None)
+        for label, path in self.cores:
+            v = self.c(path)
+            if v is not None and (best[0] is None or v > best[0]):
+                best = (v, label)
+        return best
+
+    def mhz(self) -> tuple[int | None, int | None]:
+        vals = [v for v in (read_int(p) for p in self.freqs) if v]
+        if not vals:
+            return None, None
+        return round(sum(vals) / len(vals) / 1000), round(max(vals) / 1000)
+
+
+def cpu_times() -> tuple[int, int]:
+    with open("/proc/stat") as fh:
+        f = [int(x) for x in fh.readline().split()[1:9]]
+    return sum(f), f[3] + f[4]
+
+
+def capped_scopes() -> list[str]:
+    names = {Path(p).name for p in glob.glob(f"{CAPPED_ROOT}/**/capped-*.scope", recursive=True)}
+    return sorted(n.removesuffix(".scope") for n in names)
+
+
+def read_tier() -> str | None:
+    if not DETECT_AWAY.exists():
+        return None
+    try:
+        out = subprocess.run([sys.executable, "-I", str(DETECT_AWAY), "--short"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"\btier=(\S+)", out)
+    return m.group(1) if m else None
+
+
+def power_config() -> dict:
+    mmio = "/sys/class/powercap/intel-rapl-mmio:0"
+    cfg = {}
+    for i, key in ((0, "pl1_w"), (1, "pl2_w")):
+        v = read_int(f"{mmio}/constraint_{i}_power_limit_uw")
+        cfg[key] = None if v is None else round(v / 1e6, 1)
+    cfg["epp"] = read_str("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference")
+    cfg["gov"] = read_str("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+    cfg["no_turbo"] = read_int("/sys/devices/system/cpu/intel_pstate/no_turbo")
+    cfg["max_pct"] = read_int("/sys/devices/system/cpu/intel_pstate/max_perf_pct")
+    return cfg
+
+
+def ac_online() -> int | None:
+    for p in glob.glob("/sys/class/power_supply/*/online"):
+        if read_str(Path(p).parent / "type") == "Mains":
+            return read_int(p)
+    return None
+
+
+# ---------- storage ----------
+
+def iter_rows(since: float = 0.0):
+    """Yield every logged dict (rows and events) at or after `since`, oldest first."""
+    files = sorted(glob.glob(str(STATE_DIR / "temps-*.jsonl.gz")))
+    seen_t = 0.0
+    for path in files + [str(LOG), str(SHM)]:
+        try:
+            opener = gzip.open if path.endswith(".gz") else open
+            with opener(path, "rt") as fh:
+                for line in fh:
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    t = d.get("t", 0)
+                    if t < since:
+                        continue
+                    if path == str(SHM) and t <= seen_t:
+                        continue  # already flushed
+                    seen_t = max(seen_t, t)
+                    yield d
+        except OSError:
+            continue
+
+
+class Writer:
+    def __init__(self) -> None:
+        self.buf: list[str] = []
+        self.degraded = False
+
+    def add(self, row: dict, urgent: bool = False) -> None:
+        self.buf.append(json.dumps(row, separators=(",", ":")))
+        try:
+            SHM.write_text("\n".join(self.buf) + "\n")
+        except OSError:
+            pass
+        if urgent or len(self.buf) >= FLUSH_ROWS:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self.buf:
+            return
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            with LOG.open("a") as fh:
+                fh.write("\n".join(self.buf) + "\n")
+            self.buf.clear()
+            SHM.unlink(missing_ok=True)
+            if self.degraded:
+                log("log writes recovered")
+                self.degraded = False
+            self.rotate()
+        except OSError as e:
+            if not self.degraded:
+                log(f"cannot write {LOG}: {e}; keeping up to 1000 rows in RAM")
+                self.degraded = True
+            del self.buf[:-1000]
+
+    def rotate(self) -> None:
+        if LOG.stat().st_size < ROTATE_BYTES:
+            return
+        stamp, n = time.strftime("%Y%m%dT%H%M%S"), 0
+        dest = STATE_DIR / f"temps-{stamp}.jsonl.gz"
+        while dest.exists():
+            n += 1
+            dest = STATE_DIR / f"temps-{stamp}-{n}.jsonl.gz"
+        with LOG.open("rb") as src, gzip.open(dest, "wb") as out:
+            out.write(src.read())
+        LOG.unlink()
+        cutoff = time.time() - RETENTION_DAYS * 86400
+        removed = 0
+        for p in STATE_DIR.glob("temps-*.jsonl.gz"):
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+                removed += 1
+        log(f"rotated to {dest.name}; removed {removed} file(s) older than {RETENTION_DAYS} d")
+
+
+# ---------- daemon ----------
+
+def daemon() -> int:
+    sensors = Sensors()
+    writer = Writer()
+    stop = False
+
+    def on_term(*_):
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
+    log(f"start: pkg={sensors.pkg} cores={len(sensors.cores)} nvme={sensors.nvme_c} "
+        f"fan={sensors.fan} log={LOG} probe={PROBE_S}s row={ROW_S}s")
+    if sensors.pkg is None:
+        log("no coretemp package sensor found; rows will have pk=null")
+
+    cfg = power_config()
+    writer.add({"t": int(time.time()), "ev": "config", "v": VERSION, **cfg}, urgent=True)
+    tier, tier_at = read_tier(), time.monotonic()
+    prev_cpu = cpu_times()
+    prev_thr = read_int(sensors.throttle)
+    win_max: float | None = None
+    next_row = time.monotonic() + ROW_S
+    while not stop:
+        p = sensors.pkg_temp()
+        if p is not None and (win_max is None or p > win_max):
+            win_max = p
+        if time.monotonic() >= next_row:
+            next_row += ROW_S
+            now_cpu = cpu_times()
+            dt, di = now_cpu[0] - prev_cpu[0], now_cpu[1] - prev_cpu[1]
+            prev_cpu = now_cpu
+            thr = read_int(sensors.throttle)
+            thr_d = None if thr is None or prev_thr is None else max(0, thr - prev_thr)
+            prev_thr = thr
+            if time.monotonic() - tier_at >= TIER_EVERY_S:
+                tier, tier_at = read_tier(), time.monotonic()
+            cx, cl = sensors.hottest_core()
+            mhz, mhzx = sensors.mhz()
+            row = {
+                "t": int(time.time()), "pk": p, "pkx": win_max, "cx": cx, "cl": cl,
+                "nc": Sensors.c(sensors.nvme_c), "nx": Sensors.c(sensors.nvme_x),
+                "fan": read_int(sensors.fan) if sensors.fan else None,
+                "mhz": mhz, "mhzx": mhzx,
+                "busy": round(100 * (dt - di) / dt) if dt > 0 else None,
+                "l1": round(os.getloadavg()[0], 1), "thr": thr_d, "tier": tier,
+                "sc": capped_scopes(), "ac": ac_online(),
+            }
+            writer.add(row)
+            win_max = None
+            new_cfg = power_config()
+            if new_cfg != cfg:
+                cfg = new_cfg
+                writer.add({"t": int(time.time()), "ev": "config", "v": VERSION, **cfg}, urgent=True)
+                log(f"power config changed: {cfg}")
+        # sleep in short steps so SIGTERM flushes promptly
+        end = time.monotonic() + PROBE_S
+        while not stop and time.monotonic() < end:
+            time.sleep(0.5)
+    writer.flush()
+    log("stop: flushed")
+    return 0
+
+
+# ---------- CLI ----------
+
+def parse_span(s: str) -> float:
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd])", s.strip())
+    if not m:
+        raise argparse.ArgumentTypeError("use e.g. 30m, 24h, 7d")
+    return float(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def fmt_t(t: float) -> str:
+    return time.strftime("%b %-d, %-I:%M %p", time.localtime(t))
+
+
+def cmd_now(args) -> int:
+    s = Sensors()
+    a = cpu_times()
+    time.sleep(1)
+    b = cpu_times()
+    cx, cl = s.hottest_core()
+    mhz, mhzx = s.mhz()
+    maxf = max((read_int(p) or 0 for p in glob.glob(
+        "/sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq")), default=0)
+    last = None
+    for d in iter_rows(time.time() - 3600):
+        if "ev" not in d:
+            last = d
+    out = {
+        "pkg_c": s.pkg_temp(), "hottest_core_c": cx, "hottest_core": cl,
+        "nvme_composite_c": Sensors.c(s.nvme_c), "nvme_controller_c": Sensors.c(s.nvme_x),
+        "fan_state": read_int(s.fan) if s.fan else None, "fan_rpm": None,
+        "mhz_avg": mhz, "mhz_max": mhzx, "mhz_rated_max": maxf // 1000 if maxf else None,
+        "busy_pct": round(100 * ((b[0] - a[0]) - (b[1] - a[1])) / max(1, b[0] - a[0])),
+        "load1": round(os.getloadavg()[0], 1),
+        "throttle_events_since_boot": read_int(s.throttle),
+        "power": power_config(), "capped_scopes": capped_scopes(),
+        "logger_last_row_age_s": None if last is None else int(time.time() - last["t"]),
+    }
+    if args.json:
+        print(json.dumps(out))
+        return 0
+    age = out["logger_last_row_age_s"]
+    health = "NOT LOGGING (no row in the last hour)" if age is None else (
+        f"logging (last row {age}s ago)" if age < 3 * ROW_S else f"STALE (last row {age}s ago)")
+    p = out["power"]
+    print(f"CPU package   {out['pkg_c']} C   hottest core {cx} C (Core {cl})")
+    print(f"NVMe          {out['nvme_composite_c']} C composite, {out['nvme_controller_c']} C controller")
+    print(f"Clock         avg {mhz} / max {mhzx} MHz of {out['mhz_rated_max']} MHz rated")
+    print(f"Load          {out['busy_pct']}% busy, load1 {out['load1']}")
+    print(f"Fan           ACPI state {out['fan_state']} (RPM not exposed on this model)")
+    print(f"Throttling    {out['throttle_events_since_boot']} package throttle events since boot")
+    print(f"Power limits  PL1 {p['pl1_w']} W, PL2 {p['pl2_w']} W, EPP {p['epp']}, no_turbo {p['no_turbo']}")
+    print(f"Capped jobs   {', '.join(out['capped_scopes']) or 'none'}")
+    print(f"Logger        {health}")
+    return 0
+
+
+def rows_since(span: float) -> list[dict]:
+    return [d for d in iter_rows(time.time() - span) if "ev" not in d and d.get("pkx") is not None]
+
+
+def summarize(rows: list[dict]) -> dict:
+    if not rows:
+        return {"rows": 0}
+    pk = sorted(r["pkx"] for r in rows)
+    peak = max(rows, key=lambda r: r["pkx"])
+    nv = [r["nc"] for r in rows if r.get("nc") is not None]
+    nx = [r["nx"] for r in rows if r.get("nx") is not None]
+    busy = [r["busy"] for r in rows if r.get("busy") is not None]
+    hot_cores: dict[str, int] = {}
+    for r in rows:
+        if r.get("cl") is not None and r["pkx"] >= 85:
+            hot_cores[r["cl"]] = hot_cores.get(r["cl"], 0) + 1
+    return {
+        "rows": len(rows), "from": rows[0]["t"], "to": rows[-1]["t"],
+        "pkg_avg_c": round(sum(r["pk"] or r["pkx"] for r in rows) / len(rows), 1),
+        "pkg_p95_c": pk[int(0.95 * (len(pk) - 1))],
+        "pkg_max_c": peak["pkx"], "pkg_max_at": peak["t"], "pkg_max_jobs": peak.get("sc", []),
+        "minutes_over": {str(th): round(sum(1 for v in pk if v >= th) * ROW_S / 60, 1) for th in THRESHOLDS},
+        "throttle_events": sum(r.get("thr") or 0 for r in rows),
+        "nvme_max_c": max(nv) if nv else None, "nvme_ctrl_max_c": max(nx) if nx else None,
+        "busy_avg_pct": round(sum(busy) / len(busy)) if busy else None,
+        "hottest_core_when_over_85": dict(sorted(hot_cores.items(), key=lambda kv: -kv[1])[:4]),
+    }
+
+
+def cmd_summary(args) -> int:
+    rows = rows_since(args.since)
+    out = summarize(rows)
+    nw = nightwatch_events(args.since)
+    out["nightwatch_events"] = nw
+    if args.json:
+        print(json.dumps(out))
+        return 0
+    if not out["rows"]:
+        print("No rows in that window. Is thermal-log.service running? systemctl --user status thermal-log")
+        return 1
+    print(f"{fmt_t(out['from'])} to {fmt_t(out['to'])}  ({out['rows']} rows of {ROW_S}s)")
+    print(f"CPU package   avg {out['pkg_avg_c']} C, p95 {out['pkg_p95_c']} C, "
+          f"max {out['pkg_max_c']} C at {fmt_t(out['pkg_max_at'])} "
+          f"(jobs: {', '.join(out['pkg_max_jobs']) or 'none'})")
+    print("Time over     " + ", ".join(f"{k} C: {v} min" for k, v in out["minutes_over"].items()))
+    print(f"Throttling    {out['throttle_events']} package throttle events (PROCHOT / TjMax)")
+    print(f"NVMe max      {out['nvme_max_c']} C composite, {out['nvme_ctrl_max_c']} C controller")
+    print(f"Busy avg      {out['busy_avg_pct']}%")
+    if out["hottest_core_when_over_85"]:
+        print("Hot cores     " + ", ".join(f"Core {k} x{v}" for k, v in out["hottest_core_when_over_85"].items()))
+    if nw:
+        print(f"Nightwatch    {len(nw)} pause/kill event(s); peak {max(e['cpu'] for e in nw)} C")
+    return 0
+
+
+def nightwatch_events(span: float) -> list[dict]:
+    out = []
+    try:
+        lines = NIGHTWATCH_LOG.read_text().splitlines()
+    except OSError:
+        return out
+    cutoff = time.time() - span
+    for line in lines:
+        m = re.match(r"(\S+) (\S+) cpu=([\d.]+)", line)
+        if not m:
+            continue
+        t = time.mktime(time.strptime(m.group(1)[:19], "%Y-%m-%dT%H:%M:%S"))
+        if t >= cutoff and m.group(2) in ("SOFT_PAUSE", "HARD_KILL"):
+            out.append({"t": int(t), "event": m.group(2), "cpu": float(m.group(3))})
+    return out
+
+
+def cmd_peaks(args) -> int:
+    rows = rows_since(args.since)
+    episodes, cur = [], None
+    for r in rows:
+        if r["pkx"] >= args.over:
+            if cur and r["t"] - cur["end"] <= 2 * ROW_S:
+                cur["end"] = r["t"]
+                cur["thr"] += r.get("thr") or 0
+                cur["jobs"].update(r.get("sc") or [])
+                if r["pkx"] > cur["max"]:
+                    cur["max"], cur["at"] = r["pkx"], r["t"]
+            else:
+                cur = {"start": r["t"], "end": r["t"], "max": r["pkx"], "at": r["t"],
+                       "thr": r.get("thr") or 0, "jobs": set(r.get("sc") or [])}
+                episodes.append(cur)
+    episodes.sort(key=lambda e: -e["max"])
+    episodes = episodes[: args.top]
+    for e in episodes:
+        e["minutes"] = round((e["end"] - e["start"] + ROW_S) / 60, 1)
+        e["jobs"] = sorted(e["jobs"])
+    if args.json:
+        print(json.dumps(episodes))
+        return 0
+    if not episodes:
+        print(f"No episodes at or above {args.over} C in that window.")
+        return 0
+    for e in episodes:
+        print(f"{e['max']:5.1f} C  {fmt_t(e['at'])}  {e['minutes']:5.1f} min  "
+              f"throttle {e['thr']:>6}  jobs: {', '.join(e['jobs']) or 'none'}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="thermal-log", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("daemon")
+    p = sub.add_parser("now")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("summary")
+    p.add_argument("--since", type=parse_span, default=parse_span("24h"))
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("peaks")
+    p.add_argument("--since", type=parse_span, default=parse_span("7d"))
+    p.add_argument("--over", type=float, default=88)
+    p.add_argument("--top", type=int, default=15)
+    p.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    return {"daemon": lambda a: daemon(), "now": cmd_now, "summary": cmd_summary, "peaks": cmd_peaks}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

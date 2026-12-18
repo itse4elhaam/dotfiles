@@ -1,0 +1,20 @@
+#!/bin/bash
+# Install the temperature logger for this user: a copy of the script, a
+# `thermal-log` command on PATH and an always-on systemd user service.
+# Safe to re-run after editing the script; it replaces the installed copy.
+set -euo pipefail
+[[ $EUID -ne 0 ]] || { echo 'Run as your normal user, not root.' >&2; exit 1; }
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+install_dir="$HOME/.local/share/thermal-log"
+unit_dir="$HOME/.config/systemd/user"
+
+python3 -I -m py_compile "$script_dir/thermal-log"
+install -D -m 0755 "$script_dir/thermal-log" "$install_dir/thermal-log"
+install -d "$HOME/.local/bin"
+ln -sfn "$install_dir/thermal-log" "$HOME/.local/bin/thermal-log"
+install -D -m 0644 "$script_dir/thermal-log.service" "$unit_dir/thermal-log.service"
+systemctl --user daemon-reload
+systemctl --user enable thermal-log.service
+systemctl --user restart thermal-log.service
+sleep 2
+systemctl --user --no-pager --lines=3 status thermal-log.service
