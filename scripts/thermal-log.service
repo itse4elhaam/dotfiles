@@ -1,0 +1,15 @@
+[Unit]
+Description=Log CPU/NVMe temperatures, clocks and throttling every 30 s (thermal-log summary shows them)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I %h/.local/share/thermal-log/thermal-log daemon
+Nice=10
+MemoryMax=64M
+CPUWeight=10
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target
