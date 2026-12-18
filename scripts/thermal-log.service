@@ -1,5 +1,5 @@
 [Unit]
-Description=Log CPU/NVMe temperatures, clocks and throttling every 30 s (thermal-log summary shows them)
+Description=Log CPU/NVMe temperatures, clocks, throttling and RAM every 30 s (thermal-log summary shows them)
 
 [Service]
 Type=simple

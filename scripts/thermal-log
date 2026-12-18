@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Durable CPU/NVMe temperature log for this laptop, plus a summary CLI.
+"""Durable CPU/NVMe temperature and memory log for this laptop, plus a summary CLI.
 
     thermal-log now                  # live reading (works without the daemon) + logger health
     thermal-log summary [--since 24h] # averages, time above 85/88/91/96 C, throttling, peaks
     thermal-log peaks [--since 7d] [--over 88] [--top 15]   # hot episodes with the jobs running
+    thermal-log days [--since 30d]   # one line a day: RAM peak/typical, busy, throttling
     thermal-log daemon               # run by thermal-log.service
     Add --json to now/summary/peaks for machine-readable stdout.
 
@@ -17,13 +18,17 @@ maximum, so short spikes between rows are not lost. Every 30 s it builds one row
     thr      package thermal-throttle events in the window (PROCHOT / TjMax hits)
     tier     away-mode compute tier     sc      active capped-*.scope names
     ac       1 on AC power
+    mu/ma    RAM used (MemTotal - MemAvailable) / available, MiB
+    msh/sw   shared memory (tmpfs, /dev/shm) / swap used, MiB
+    top      3 biggest memory users: [name, MiB] of cgroup anon + shmem (not file cache),
+             same-named cgroups summed (e.g. every nvim-anywhere-edit scope together)
 
 Power settings (PL1/PL2 from intel-rapl-mmio, EPP, governor, no_turbo) are written
 as a {"ev":"config"} line at start and whenever they change, so a cooling fix can be
 compared before/after.
 
-SSD cost: rows are buffered in RAM and appended in one write every 5 min (~170 B a
-row, about 0.5 MB a day). The latest unflushed rows are mirrored to /dev/shm so the
+SSD cost: rows are buffered in RAM and appended in one write every 5 min (~300 B a
+row, about 0.9 MB a day). The latest unflushed rows are mirrored to /dev/shm so the
 CLI always sees them. The log rotates at 4 MiB into gzip files; rotated files older
 than RETENTION_DAYS (180) are deleted.
 
@@ -45,7 +50,7 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "thermal-log"
 LOG = STATE_DIR / "temps.jsonl"
 SHM = Path(f"/dev/shm/thermal-log-{os.getuid()}.jsonl")
@@ -194,6 +199,67 @@ def ac_online() -> int | None:
     return None
 
 
+MIB = 1 << 20
+
+
+def meminfo() -> dict[str, int]:
+    """Whole-machine memory in MiB: used (total - available), available, shmem, swap used."""
+    kb: dict[str, int] = {}
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                k, v = line.split(":", 1)
+                kb[k] = int(v.split()[0])
+    except (OSError, ValueError):
+        return {}
+    try:
+        return {"mu": (kb["MemTotal"] - kb["MemAvailable"]) // 1024, "ma": kb["MemAvailable"] // 1024,
+                "msh": kb["Shmem"] // 1024, "sw": (kb["SwapTotal"] - kb["SwapFree"]) // 1024}
+    except KeyError:
+        return {}
+
+
+def cg_name(dirname: str, cg: Path) -> str:
+    """Friendly name for a cgroup: run-r<hash>.service becomes its most common command."""
+    name = dirname.encode().decode("unicode_escape") if "\\x" in dirname else dirname
+    if re.fullmatch(r"run-r[0-9a-f]+\.service", name):
+        comms: dict[str, int] = {}
+        for pid in (read_str(cg / "cgroup.procs") or "").split()[:64]:
+            comm = read_str(f"/proc/{pid}/comm")
+            if comm:
+                comms[comm] = comms.get(comm, 0) + 1
+        return max(comms, key=comms.get) if comms else "run"
+    name = re.sub(r"\.(scope|service|slice)$", "", name)
+    name = re.sub(r"^app-(gnome-|flatpak-)?", "", name)
+    name = re.sub(r"(@[^@]*)?-\d+$", "", name)
+    return name or dirname
+
+
+def cg_mem(cg: Path) -> int | None:
+    """anon + shmem bytes from memory.stat: what this cgroup really holds, without page cache."""
+    try:
+        st = dict(line.split() for line in (cg / "memory.stat").read_text().splitlines())
+        return int(st.get("anon", 0)) + int(st.get("shmem", 0))
+    except (OSError, ValueError):
+        return None
+
+
+def top_memory(n: int = 3, root: Path | None = None) -> list[list]:
+    """The n biggest memory users among user app/session cgroups and system.slice, in MiB."""
+    root = root or CAPPED_ROOT
+    totals: dict[str, int] = {}
+    groups = [d for s in ("app.slice", "session.slice") for d in (root / s).glob("*") if d.is_dir()]
+    sysroot = root.parents[2] / "system.slice" if root == CAPPED_ROOT else root / "system.slice"
+    groups.append(sysroot)
+    for d in groups:
+        b = cg_mem(d)
+        if b:
+            name = "system" if d == sysroot else cg_name(d.name, d)
+            totals[name] = totals.get(name, 0) + b
+    top = sorted(totals.items(), key=lambda kv: -kv[1])[:n]
+    return [[k, v // MIB] for k, v in top]
+
+
 # ---------- storage ----------
 
 def iter_rows(since: float = 0.0):
@@ -322,6 +388,7 @@ def daemon() -> int:
                 "busy": round(100 * (dt - di) / dt) if dt > 0 else None,
                 "l1": round(os.getloadavg()[0], 1), "thr": thr_d, "tier": tier,
                 "sc": capped_scopes(), "ac": ac_online(),
+                **meminfo(), "top": top_memory(),
             }
             writer.add(row)
             win_max = None
@@ -421,7 +488,31 @@ def summarize(rows: list[dict]) -> dict:
         "nvme_max_c": max(nv) if nv else None, "nvme_ctrl_max_c": max(nx) if nx else None,
         "busy_avg_pct": round(sum(busy) / len(busy)) if busy else None,
         "hottest_core_when_over_85": dict(sorted(hot_cores.items(), key=lambda kv: -kv[1])[:4]),
+        **summarize_memory(rows),
     }
+
+
+def summarize_memory(rows: list[dict]) -> dict:
+    """RAM stats over rows that carry memory fields (rows before 1.1.0 do not)."""
+    mem = [r for r in rows if r.get("mu") is not None]
+    if not mem:
+        return {"mem_rows": 0}
+    used = sorted(r["mu"] for r in mem)
+    peak = max(mem, key=lambda r: r["mu"])
+    total = peak["mu"] + peak.get("ma", 0)
+    return {
+        "mem_rows": len(mem), "mem_total_mib": total,
+        "mem_used_median_mib": used[len(used) // 2], "mem_used_p95_mib": used[int(0.95 * (len(used) - 1))],
+        "mem_used_max_mib": peak["mu"], "mem_used_max_pct": round(100 * peak["mu"] / total) if total else None,
+        "mem_used_max_at": peak["t"], "mem_top_at_max": peak.get("top") or [],
+        "mem_avail_min_mib": min(r.get("ma", 0) for r in mem),
+        "shmem_max_mib": max(r.get("msh") or 0 for r in mem),
+        "swap_max_mib": max(r.get("sw") or 0 for r in mem),
+    }
+
+
+def gib(mib: int | None) -> str:
+    return "?" if mib is None else f"{mib / 1024:.1f}"
 
 
 def cmd_summary(args) -> int:
@@ -445,8 +536,42 @@ def cmd_summary(args) -> int:
     print(f"Busy avg      {out['busy_avg_pct']}%")
     if out["hottest_core_when_over_85"]:
         print("Hot cores     " + ", ".join(f"Core {k} x{v}" for k, v in out["hottest_core_when_over_85"].items()))
+    if out["mem_rows"]:
+        print(f"RAM used      median {gib(out['mem_used_median_mib'])}, p95 {gib(out['mem_used_p95_mib'])}, "
+              f"max {gib(out['mem_used_max_mib'])} GiB ({out['mem_used_max_pct']}% of "
+              f"{gib(out['mem_total_mib'])}) at {fmt_t(out['mem_used_max_at'])}")
+        print(f"RAM other     min available {gib(out['mem_avail_min_mib'])} GiB, shmem max "
+              f"{gib(out['shmem_max_mib'])} GiB, swap max {gib(out['swap_max_mib'])} GiB")
+        if out["mem_top_at_max"]:
+            print("RAM at peak   " + ", ".join(f"{k} {gib(v)} GiB" for k, v in out["mem_top_at_max"]))
     if nw:
         print(f"Nightwatch    {len(nw)} pause/kill event(s); peak {max(e['cpu'] for e in nw)} C")
+    return 0
+
+
+def cmd_days(args) -> int:
+    by_day: dict[str, list[dict]] = {}
+    for r in rows_since(args.since):
+        by_day.setdefault(time.strftime("%Y-%m-%d", time.localtime(r["t"])), []).append(r)
+    out = []
+    for day, rows in sorted(by_day.items()):
+        s = summarize(rows)
+        out.append({"day": day, "rows": s["rows"], "busy_avg_pct": s["busy_avg_pct"],
+                    "pkg_max_c": s["pkg_max_c"], "throttle_events": s["throttle_events"],
+                    **{k: s.get(k) for k in ("mem_used_median_mib", "mem_used_max_mib",
+                                             "mem_used_max_pct", "swap_max_mib")}})
+    if args.json:
+        print(json.dumps(out))
+        return 0
+    if not out:
+        print("No rows in that window.")
+        return 1
+    print("day          hours  busy  pkg max  throttle  RAM typical  RAM peak  swap")
+    for d in out:
+        pct = f" ({d['mem_used_max_pct']}%)" if d["mem_used_max_pct"] is not None else ""
+        print(f"{d['day']}  {d['rows'] * ROW_S / 3600:5.1f}  {d['busy_avg_pct'] or 0:3d}%  "
+              f"{d['pkg_max_c']:5.1f} C  {d['throttle_events']:8d}  {gib(d['mem_used_median_mib']):>7} GiB  "
+              f"{gib(d['mem_used_max_mib']):>4} GiB{pct}  {gib(d['swap_max_mib'])} GiB")
     return 0
 
 
@@ -513,8 +638,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--over", type=float, default=88)
     p.add_argument("--top", type=int, default=15)
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("days")
+    p.add_argument("--since", type=parse_span, default=parse_span("30d"))
+    p.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
-    return {"daemon": lambda a: daemon(), "now": cmd_now, "summary": cmd_summary, "peaks": cmd_peaks}[args.cmd](args)
+    return {"daemon": lambda a: daemon(), "now": cmd_now, "summary": cmd_summary, "peaks": cmd_peaks,
+            "days": cmd_days}[args.cmd](args)
 
 
 if __name__ == "__main__":
