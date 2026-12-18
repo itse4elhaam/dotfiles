@@ -1,0 +1,13 @@
+[Unit]
+Description=Rebuild the patched T3 Code frontend for the installed T3 version
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStartPre=-%h/.agents/skills/laptop-compute-caps/scripts/io-cap-self.sh 40M
+ExecStart=/usr/bin/python3 -I %h/.local/bin/t3-frontend-sync run
+IOWriteBandwidthMax=/dev/nvme0n1 40M
+IOWriteBandwidthMax=/dev/mapper/cryptroot 40M
+IOWriteBandwidthMax=/dev/mapper/data-root 40M
+Nice=19
+TimeoutStartSec=90min

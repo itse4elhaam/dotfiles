@@ -1,0 +1,10 @@
+[Unit]
+Description=Check daily for a new T3 Code version to build the patched frontend for
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

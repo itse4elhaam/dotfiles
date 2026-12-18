@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""Keep a patched T3 Code web frontend built for the installed desktop app.
+
+T3's desktop app can load its web UI from a local build folder (View → Use
+Custom Frontend…). This keeps that folder, ~/.local/share/t3code-frontend/current,
+built from the `patches` branch of the user's fork, rebased onto the release tag
+of the installed AppImage.
+
+  run      Build for a newly installed T3 version, then swap if safe (timer).
+  swap     Only move a finished build into place if safe (launcher; never builds).
+  status   Show installed, running, current and staged versions.
+
+A build happens in RAM (/dev/shm) through laptop-compute-caps' capped.sh, and
+`current` changes only after the rebase, tests and build all succeed. T3 reloads
+its window whenever the folder it uses changes, so `current` is only replaced
+while T3 is closed or not using it. Failures keep the last good build and send
+one desktop notification per version.
+"""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import time
+
+HOME = Path.home()
+ROOT = Path(os.environ.get("T3_FRONTEND_ROOT", HOME / ".local/share/t3code-frontend"))
+SRC = ROOT / "src"
+CURRENT = ROOT / "current"
+STAGED = ROOT / "staged"
+PREVIOUS = ROOT / "previous"
+STATE = ROOT / "state.json"
+LOGS = ROOT / "logs"
+VP_DIR = ROOT / "vp/package"
+APPLICATIONS = HOME / "Applications"
+DESKTOP_SETTINGS = HOME / ".t3/userdata/desktop-settings.json"
+CAPPED = HOME / ".agents/skills/laptop-compute-caps/scripts/capped.sh"
+MARKER = ".t3-frontend.json"
+BRANCH = "patches"
+TESTS = [
+    "src/components/ComposerPromptEditorTiptap.wysiwyg.browser.test.tsx",
+    "src/components/ComposerPromptEditorTiptap.input.browser.test.tsx",
+]
+
+
+class Failure(Exception):
+    def __init__(self, stage, message):
+        super().__init__(message)
+        self.stage = stage
+
+
+def log(message):
+    print(f"t3-frontend-sync: {message}", flush=True)
+
+
+def load_state():
+    try:
+        return json.loads(STATE.read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
+def save_state(state):
+    temporary = STATE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state, indent=2) + "\n")
+    temporary.replace(STATE)
+
+
+def build_version(directory):
+    try:
+        return json.loads((directory / MARKER).read_text())["version"]
+    except (FileNotFoundError, KeyError, json.JSONDecodeError):
+        return None
+
+
+def notify(title, body):
+    log(f"{title}: {body}")
+    subprocess.run(
+        ["notify-send", "--app-name=T3 frontend", "--icon=dialog-warning", title, body],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def git(*args, check=True, capture=True):
+    result = subprocess.run(
+        ["git", "-C", str(SRC), *args], check=False, text=True,
+        stdout=subprocess.PIPE if capture else None, stderr=subprocess.STDOUT if capture else None,
+    )
+    if check and result.returncode != 0:
+        raise Failure("git", f"git {' '.join(args)} failed:\n{result.stdout or ''}".strip())
+    return (result.stdout or "").strip()
+
+
+def newest_appimage():
+    # Same choice as ~/dotfiles/scripts/t3: the newest version-sorted AppImage.
+    names = sorted(str(path) for path in APPLICATIONS.glob("T3-Code-*-x86_64.AppImage"))
+    if not names:
+        return None
+    ordered = subprocess.run(["sort", "-V"], input="\n".join(names), text=True,
+                             capture_output=True, check=True).stdout.split()
+    return Path(ordered[-1])
+
+
+def appimage_version(appimage):
+    """Read X-AppImage-Version from the AppImage's squashfs without running it."""
+    with appimage.open("rb") as handle:
+        header = handle.read(64)
+    offset = struct.unpack_from("<Q", header, 0x28)[0]
+    entry_size, entries = struct.unpack_from("<HH", header, 0x3A)
+    offset += entry_size * entries
+    result = subprocess.run(
+        ["unsquashfs", "-o", str(offset), "-cat", str(appimage), "t3code.desktop"],
+        capture_output=True, text=True, check=False,
+    )
+    match = re.search(r"^X-AppImage-Version=(\S+)$", result.stdout, re.M)
+    return match[1] if match else None
+
+
+def running_app():
+    """Return (pid, version) of the running T3 desktop app, or None."""
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            exe = os.readlink(entry / "exe")
+            cmdline = (entry / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if not re.fullmatch(r"/tmp/\.mount_T3-[^/]+/t3code", exe):
+            continue
+        if any(arg.startswith(b"--type=") for arg in cmdline):
+            continue
+        desktop = Path(exe).parent / "t3code.desktop"
+        try:
+            match = re.search(r"^X-AppImage-Version=(\S+)$", desktop.read_text(), re.M)
+        except OSError:
+            match = None
+        return int(entry.name), match[1] if match else None
+    return None
+
+
+def app_uses_current():
+    try:
+        saved = json.loads(DESKTOP_SETTINGS.read_text()).get("customFrontend") or {}
+    except (FileNotFoundError, json.JSONDecodeError):
+        return False
+    directory = saved.get("directory")
+    return bool(directory) and CURRENT.exists() and Path(directory) == CURRENT.resolve()
+
+
+def swap(state):
+    """Move a staged build into `current` if that cannot reload a live window."""
+    staged = build_version(STAGED)
+    if staged is None:
+        return False
+    app = running_app()
+    if app and app_uses_current():
+        running = app[1]
+        if running == staged and build_version(CURRENT) != staged and state.get("mismatch_notified") != staged:
+            notify("Restart T3 Code to finish its update",
+                   f"T3 {staged} is running with the patched frontend built for "
+                   f"{build_version(CURRENT)}. Quit and reopen T3 to load the matching build.")
+            state["mismatch_notified"] = staged
+            save_state(state)
+        log(f"T3 is open and using {CURRENT}; {staged} stays staged until T3 is closed")
+        return False
+    if PREVIOUS.exists():
+        shutil.rmtree(PREVIOUS)
+    kept = CURRENT.exists()
+    if kept:
+        CURRENT.rename(PREVIOUS)
+    STAGED.rename(CURRENT)
+    log(f"current is now {staged}" + (f" (previous build kept in {PREVIOUS})" if kept else ""))
+    return True
+
+
+def tool_env(workspace):
+    env = dict(os.environ)
+    node_bins = sorted((HOME / ".nvm/versions/node").glob("*/bin"))
+    path = [str(VP_DIR), *(str(p) for p in node_bins[-1:]), env.get("PATH", "/usr/bin:/bin")]
+    env.update({
+        "PATH": ":".join(path),
+        "VP_HOME": str(ROOT / "vp/home"),
+        # Vite+ otherwise appends itself to ~/.zshrc, ~/.bashrc and ~/.profile.
+        "VP_SELF_SETUP_NO_MODIFY_PATH": "1",
+        "CI": "1",
+        # Packages and the test browser live in RAM with the checkout.
+        "npm_config_store_dir": str(workspace / ".pnpm-store"),
+        "PLAYWRIGHT_BROWSERS_PATH": str(workspace / ".playwright"),
+    })
+    return env
+
+
+def build(state, version, log_path):
+    tag = f"v{version}"
+    git("fetch", "--quiet", "--filter=blob:none", "--no-tags", "upstream", f"refs/tags/{tag}:refs/tags/{tag}")
+    base = state.get("base")
+    if not base:
+        raise Failure("setup", "state.json has no base tag for the patches branch")
+    if git("status", "--porcelain"):
+        raise Failure("setup", f"{SRC} has uncommitted changes")
+    git("checkout", "--quiet", BRANCH)
+    if base != tag:
+        result = subprocess.run(["git", "-C", str(SRC), "rebase", "--onto", tag, base, BRANCH],
+                                capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            git("rebase", "--abort", check=False)
+            raise Failure("rebase", f"patches does not rebase onto {tag}:\n{result.stdout}{result.stderr}")
+        state["base"] = tag
+        save_state(state)
+        log(f"rebased {BRANCH} onto {tag}")
+    commit = git("rev-parse", "HEAD")
+
+    workspace = Path(f"/dev/shm/t3code-frontend-{os.getpid()}")
+    git("worktree", "add", "--detach", "--quiet", str(workspace), commit)
+    try:
+        steps = (
+            "set -euo pipefail\n"
+            f"cd {workspace}\n"
+            "vp i --filter '@t3tools/web...' --frozen-lockfile\n"
+            "cd apps/web\n"
+            "vp exec playwright install chromium\n"
+            f"vp test run --project browser {' '.join(TESTS)}\n"
+            "vp build\n"
+        )
+        with log_path.open("a") as output:
+            result = subprocess.run([str(CAPPED), "--lock", "t3code-frontend", "--", "bash", "-c", steps],
+                                    env=tool_env(workspace), stdout=output, stderr=subprocess.STDOUT, check=False)
+        if result.returncode != 0:
+            raise Failure("build", f"tests or build failed (exit {result.returncode}); see {log_path}")
+        dist = workspace / "apps/web/dist"
+        if not (dist / "index.html").is_file():
+            raise Failure("build", f"build produced no index.html; see {log_path}")
+        incoming = ROOT / "staged.new"
+        if incoming.exists():
+            shutil.rmtree(incoming)
+        shutil.copytree(dist, incoming)
+        (incoming / MARKER).write_text(json.dumps({"version": version, "commit": commit, "built": int(time.time())}) + "\n")
+        if STAGED.exists():
+            shutil.rmtree(STAGED)
+        incoming.rename(STAGED)
+        log(f"staged a build of {commit[:10]} for {version}")
+    finally:
+        git("worktree", "remove", "--force", str(workspace), check=False)
+        shutil.rmtree(workspace, ignore_errors=True)
+        # capped.sh's RAM TMPDIR for this lock outlives the job.
+        for leftover in Path("/dev/shm").glob("capped-t3code-frontend-*"):
+            shutil.rmtree(leftover, ignore_errors=True)
+    # Keep the fork's branch as the record of what runs here. Not fatal. gh's
+    # token is used because the branch carries upstream's workflow files, which
+    # GitHub only accepts from a token with the `workflow` scope.
+    push = subprocess.run(["git", "-C", str(SRC), "-c", "credential.helper=",
+                           "-c", "credential.helper=!gh auth git-credential",
+                           "push", "--quiet", "--force-with-lease", "origin", BRANCH],
+                          capture_output=True, text=True, check=False)
+    if push.returncode != 0:
+        log(f"could not push {BRANCH} to the fork: {push.stderr.strip()}")
+
+
+def run(args):
+    state = load_state()
+    appimage = newest_appimage()
+    if appimage is None:
+        log("no T3 Code AppImage installed")
+        return 0
+    version = appimage_version(appimage)
+    if version is None:
+        notify("T3 frontend sync failed", f"Could not read the version of {appimage.name}.")
+        return 1
+    have = {build_version(CURRENT), build_version(STAGED)}
+    if version in have and not args.force:
+        log(f"a build for {version} already exists")
+        swap(state)
+        return 0
+    head = git("rev-parse", BRANCH, check=False)
+    failed = state.get("failed", {})
+    if failed.get("version") == version and failed.get("commit") == head and not args.force:
+        log(f"{version} already failed at {failed.get('stage')} with this commit; fix {BRANCH} or pass --force")
+        return 1
+    LOGS.mkdir(parents=True, exist_ok=True)
+    log_path = LOGS / f"{time.strftime('%Y%m%d-%H%M%S')}-{version}.log"
+    try:
+        build(state, version, log_path)
+    except Failure as error:
+        state["failed"] = {"version": version, "stage": error.stage,
+                           "commit": git("rev-parse", BRANCH, check=False)}
+        save_state(state)
+        notify(f"T3 frontend not updated for {version}",
+               f"{error.stage} failed. T3 keeps the last good patched build "
+               f"({build_version(CURRENT) or 'none'}). Details: {log_path}")
+        log(str(error))
+        return 1
+    state.pop("failed", None)
+    save_state(state)
+    swap(state)
+    return 0
+
+
+def status(_args):
+    appimage = newest_appimage()
+    app = running_app()
+    print(f"installed: {appimage_version(appimage) if appimage else None} ({appimage})")
+    print(f"running:   {app[1] if app else 'not running'}")
+    print(f"current:   {build_version(CURRENT)} ({CURRENT}){' [in use]' if app_uses_current() else ''}")
+    print(f"staged:    {build_version(STAGED)}")
+    print(f"previous:  {build_version(PREVIOUS)}")
+    state = load_state()
+    print(f"base tag:  {state.get('base')}")
+    if state.get("failed"):
+        print(f"failed:    {state['failed']}")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", nargs="?", choices=["run", "swap", "status"], default="run")
+    parser.add_argument("--force", action="store_true", help="rebuild even if a build exists or this commit failed")
+    args = parser.parse_args()
+    ROOT.mkdir(parents=True, exist_ok=True)
+    if args.command == "status":
+        return status(args)
+    with (ROOT / ".lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if args.command == "swap" else 0))
+        except BlockingIOError:
+            return 0  # A build is running; the launcher must not wait for it.
+        if args.command == "swap":
+            swap(load_state())
+            return 0
+        return run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
