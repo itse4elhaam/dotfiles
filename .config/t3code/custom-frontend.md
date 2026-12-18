@@ -9,10 +9,18 @@ Frontend…**, tap Alt to show the menu). The folder used here is:
 
 It is built from the `patches` branch of
 [itse4elhaam/t3code](https://github.com/itse4elhaam/t3code/tree/patches), rebased
-onto the release tag of the installed AppImage. Today it carries one change: the
-rich text composer keeps formatted text formatted while the caret is in it, so
-Ctrl+I and Ctrl+B never show `*` markers. The desktop side, servers and agents
-stay on the installed release.
+onto the release tag of the installed AppImage. It carries two changes:
+
+- **Italics:** the rich text composer keeps formatted text formatted while the
+  caret is in it, so Ctrl+I and Ctrl+B never show `*` markers.
+- **Vim mode** in the composer, off until you turn it on in **Settings → Chat →
+  Vim mode**. It starts each draft in insert mode, so typing and Enter-to-send
+  work as before. Defaults from `~/.config/nvim` are built in (Space leader, j/k by screen
+  line, insert Ctrl+E/H/L, `clipboard=unnamedplus`), and **Vim mappings** below
+  the switch takes extra vimrc lines. Ctrl+R stays View → Reload, so redo is `U`.
+  The setting is kept in the window's local storage, not `client-settings.json`.
+
+The desktop side, servers and agents stay on the installed release.
 
 ## Set up once
 
