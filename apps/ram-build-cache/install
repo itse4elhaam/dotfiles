@@ -5,7 +5,8 @@
 #   install --uninstall  undo every step (caches go back to their on-disk defaults)
 # What it does:
 #   system: dev-shm-build.mount (tmpfs, size=12G, owned by you), enabled at boot.
-#   user:   ~/.config/user-tmpfiles.d/ram-build-cache.conf recreates the cache dirs at login;
+#   user:   ~/.config/user-tmpfiles.d/ram-build-cache.conf lists the cache dirs, and
+#           ram-build-cache-dirs.service recreates them at login;
 #           cache lines in ~/.npmrc (npm and bun both read it), ~/.yarnrc and
 #           ~/.config/pnpm/config.yaml;
 #           `ram-next-cache` on PATH (links a project's .next/cache into the mount).
@@ -49,7 +50,10 @@ cache_files=("$HOME/.npmrc" "$HOME/.yarnrc" "$pnpm_cfg")
 
 if [[ ${1:-} == --uninstall ]]; then
   for f in "${cache_files[@]}"; do drop_block "$f"; done
-  rm -f "$tmpfiles_dir/ram-build-cache.conf" "$HOME/.local/bin/ram-next-cache"
+  systemctl --user disable ram-build-cache-dirs.service 2>/dev/null || true
+  rm -f "$tmpfiles_dir/ram-build-cache.conf" "$HOME/.local/bin/ram-next-cache" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ram-build-cache-dirs.service"
+  systemctl --user daemon-reload
   S systemctl disable --now "$unit" 2>/dev/null || true
   S rm -f "/etc/systemd/system/$unit"
   S systemctl daemon-reload
@@ -71,7 +75,10 @@ fi
 
 # User side: cache dirs at every login, then point each package manager at them.
 install -D -m 644 "$here/ram-build-cache.tmpfiles" "$tmpfiles_dir/ram-build-cache.conf"
-systemd-tmpfiles --user --create "$tmpfiles_dir/ram-build-cache.conf"
+install -D -m 644 "$here/ram-build-cache-dirs.service" "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ram-build-cache-dirs.service"
+systemctl --user daemon-reload
+systemctl --user enable ram-build-cache-dirs.service
+systemctl --user start ram-build-cache-dirs.service
 set_block "$HOME/.npmrc" "cache=$root/npm"
 set_block "$HOME/.yarnrc" "cache-folder \"$root/yarn\""
 set_block "$pnpm_cfg" "storeDir: $root/pnpm-store"

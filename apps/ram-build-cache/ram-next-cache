@@ -5,7 +5,7 @@
 #                                   .next/cache.on-disk (kept, never deleted)
 #   ram-next-cache --undo [dir]     back to an on-disk .next/cache (restores cache.on-disk if kept)
 # Stop the project's dev server first. Reboot empties the RAM copy; Next rebuilds it.
-# Each linked project gets a tmpfiles line so its RAM folder exists again after reboot.
+# Each linked project gets a tmpfiles line; ram-build-cache-dirs.service recreates its RAM folder at login.
 set -euo pipefail
 root=/dev/shm/build
 reg="${XDG_CONFIG_HOME:-$HOME/.config}/user-tmpfiles.d/ram-build-cache-next.conf"
