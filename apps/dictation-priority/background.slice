@@ -1,0 +1,6 @@
+[Unit]
+Description=Low-priority heavy work (capped.sh jobs, builds, renders)
+
+[Slice]
+CPUWeight=25
+IOWeight=20

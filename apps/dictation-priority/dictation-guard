@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Give desktop dictation the CPU first.
+
+While Elhaam is dictating (dictate.py has a `parec` recording child, or the
+transcribe.py worker is burning CPU), freeze every running capped-*.scope so
+heavy jobs give back CPU time and the 28 W power budget. Thaw them a few
+seconds after dictation goes quiet. Only scopes this guard froze are ever
+thawed: a scope someone else froze stays frozen.
+
+  dictation-guard run       poll loop (the systemd user service)
+  dictation-guard thaw      thaw everything this guard froze (ExecStopPost)
+  dictation-guard status    print state as JSON
+  dictation-guard log [N]   print the last N events (default 20)
+
+Tests: touch $XDG_RUNTIME_DIR/dictation-guard/mock-active (or $DICTATION_GUARD_RUNTIME/mock-active) to fake an active
+dictation, and set DICTATION_GUARD_SCOPE_GLOB to aim at a throwaway scope.
+Events go to ~/.local/state/dictation-guard/events.jsonl (rotates at 1 MiB).
+"""
+import fnmatch
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+POLL_S = float(os.environ.get("DICTATION_GUARD_POLL_S", "0.5"))
+GRACE_S = float(os.environ.get("DICTATION_GUARD_GRACE_S", "6"))
+MAX_FREEZE_S = float(os.environ.get("DICTATION_GUARD_MAX_FREEZE_S", "300"))
+SCOPE_GLOB = os.environ.get("DICTATION_GUARD_SCOPE_GLOB", "capped-*.scope")
+DICTATION_UNIT = os.environ.get("DICTATION_GUARD_UNIT", "desktop-dictation.service")
+# transcribe.py counts as busy above this many CPU-seconds per poll.
+BUSY_CPU_S = 0.05
+
+RUNTIME = Path(os.environ.get("DICTATION_GUARD_RUNTIME") or
+               Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "dictation-guard")
+MOCK = RUNTIME / "mock-active"
+STATE = RUNTIME / "frozen.json"
+LOG_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "dictation-guard"
+LOG = LOG_DIR / "events.jsonl"
+LOG_MAX = 1 << 20
+CGROOT = Path("/sys/fs/cgroup")
+CLK = os.sysconf("SC_CLK_TCK")
+
+
+def log(event, **fields):
+    rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "event": event, **fields}
+    line = json.dumps(rec)
+    print(line, file=sys.stderr, flush=True)
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        if LOG.exists() and LOG.stat().st_size > LOG_MAX:
+            LOG.replace(LOG.with_suffix(".jsonl.1"))
+        with LOG.open("a") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def systemctl(*args, timeout=3):
+    try:
+        return subprocess.run(["systemctl", "--user", *args], capture_output=True,
+                              text=True, timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess(args, 1, "", str(exc))
+
+
+def control_group(unit):
+    res = systemctl("show", "-p", "ControlGroup", "--value", unit)
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def cgroup_pids(cg):
+    """Every PID in cgroup `cg` and its children."""
+    pids = []
+    base = CGROOT / cg.lstrip("/")
+    for dirpath, _dirs, files in os.walk(base):
+        if "cgroup.procs" in files:
+            try:
+                pids += Path(dirpath, "cgroup.procs").read_text().split()
+            except OSError:
+                pass
+    return pids
+
+
+def is_frozen(cg):
+    try:
+        return (CGROOT / cg.lstrip("/") / "cgroup.freeze").read_text().strip() == "1"
+    except OSError:
+        return False
+
+
+class Detector:
+    """Dictation activity: a recording `parec` child or a busy transcribe.py."""
+
+    def __init__(self):
+        self.cg = ""
+        self.cg_checked = 0.0
+        self.cpu = {}
+
+    def active(self):
+        if MOCK.exists():
+            return "mock"
+        now = time.monotonic()
+        if not self.cg or now - self.cg_checked > 10:
+            self.cg, self.cg_checked = control_group(DICTATION_UNIT), now
+        if not self.cg:
+            return None
+        reason = None
+        cpu = {}
+        for pid in cgroup_pids(self.cg):
+            try:
+                comm = Path(f"/proc/{pid}/comm").read_text().strip()
+                if comm == "parec":
+                    reason = "recording"
+                    continue
+                cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+                if b"transcribe.py" not in cmdline:
+                    continue
+                fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+                cpu[pid] = (int(fields[11]) + int(fields[12])) / CLK
+            except (OSError, IndexError, ValueError):
+                continue
+            if pid in self.cpu and cpu[pid] - self.cpu[pid] >= BUSY_CPU_S and not reason:
+                reason = "transcribing"
+        self.cpu = cpu
+        return reason
+
+
+def load_state():
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {"frozen": []}
+
+
+def save_state(state):
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(STATE)
+
+
+def running_scopes():
+    res = systemctl("list-units", "--type=scope", "--state=running", "--plain",
+                    "--no-legend", "--no-pager", "--full")
+    units = [line.split()[0] for line in res.stdout.splitlines() if line.split()]
+    return [u for u in units if fnmatch.fnmatch(u, SCOPE_GLOB)]
+
+
+def freeze_new(state, reason):
+    """Freeze running matching scopes that aren't frozen yet; remember ours."""
+    for unit in running_scopes():
+        if unit in state["frozen"]:
+            continue
+        cg = control_group(unit)
+        if not cg or is_frozen(cg):
+            continue  # someone else froze it; never touch it
+        res = systemctl("freeze", unit)
+        if res.returncode == 0:
+            state["frozen"].append(unit)
+            save_state(state)
+            log("freeze", unit=unit, reason=reason)
+        else:
+            log("freeze_failed", unit=unit, error=res.stderr.strip())
+
+
+def thaw_ours(state, why):
+    for unit in list(state["frozen"]):
+        res = systemctl("thaw", unit)
+        ok = res.returncode == 0 or "not loaded" in res.stderr or "not active" in res.stderr
+        log("thaw" if ok else "thaw_failed", unit=unit, reason=why,
+            **({} if ok else {"error": res.stderr.strip()}))
+        state["frozen"].remove(unit)
+    save_state(state)
+
+
+def run():
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    state = load_state()
+    if state["frozen"]:
+        thaw_ours(state, "startup-leftover")
+    stop = []
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
+    signal.signal(signal.SIGINT, lambda *_: stop.append(1))
+    det = Detector()
+    log("start", poll_s=POLL_S, grace_s=GRACE_S, max_freeze_s=MAX_FREEZE_S, glob=SCOPE_GLOB)
+    last_active = None
+    active_since = None
+    last_scan = 0.0
+    try:
+        while not stop:
+            now = time.monotonic()
+            reason = det.active()
+            if reason:
+                if active_since is None:
+                    active_since = now
+                    log("dictation_active", reason=reason)
+                last_active = now
+                if now - active_since > MAX_FREEZE_S:
+                    if state["frozen"]:
+                        thaw_ours(state, "max-freeze-backstop")
+                elif now - last_scan >= 2:
+                    last_scan = now
+                    freeze_new(state, reason)
+            elif active_since is not None and now - last_active >= GRACE_S:
+                log("dictation_idle", active_s=round(now - active_since, 1))
+                active_since = None
+                last_scan = 0.0
+                thaw_ours(state, "grace-elapsed")
+            time.sleep(POLL_S)
+    finally:
+        thaw_ours(state, "guard-stopping")
+        log("stop")
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "run":
+        run()
+    elif cmd == "thaw":
+        thaw_ours(load_state(), "manual-or-execstoppost")
+    elif cmd == "status":
+        print(json.dumps({**load_state(), "mock_active": MOCK.exists(),
+                          "dictation_active": Detector().active()}, indent=2))
+    elif cmd == "log":
+        n = int(argv[2]) if len(argv) > 2 else 20
+        lines = LOG.read_text().splitlines() if LOG.exists() else []
+        print("\n".join(lines[-n:]))
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

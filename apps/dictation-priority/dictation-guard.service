@@ -1,0 +1,16 @@
+[Unit]
+Description=Freeze capped-*.scope jobs while desktop dictation is active
+After=desktop-dictation.service
+
+[Service]
+Type=simple
+Slice=dictation.slice
+ExecStart=%h/.local/share/dictation-priority/dictation-guard run
+# Runs even if the guard crashes, so nothing stays frozen.
+ExecStopPost=%h/.local/share/dictation-priority/dictation-guard thaw
+Restart=always
+RestartSec=2
+MemoryMax=64M
+
+[Install]
+WantedBy=default.target
