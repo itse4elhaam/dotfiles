@@ -81,8 +81,12 @@ alias ..='cd ..'
 alias .2='cd ../..'
 alias .3='cd ../../..'
 alias .4='cd ../../../..'
-alias cp="cp -i"
-alias mv="mv -i"
+# Prompting cp/mv only for Elhaam's own shells. Agent shells (Claude Code, Codex, OpenCode, pi, or
+# AGENT_SHELL=1) snapshot these aliases, and a silent `mv -i` prompt once left a binary unswapped.
+if [[ -z "${CLAUDECODE-}${AI_AGENT-}${CODEX_HOME-}${CODEX_THREAD_ID-}${CODEX_MANAGED_BY_NPM-}${OPENCODE-}${AGENT_SHELL-}" ]]; then
+  alias cp="cp -i"
+  alias mv="mv -i"
+fi
 # others
 # copy cmd from history
 alias ccfh="history | tac | fzf --height 40% | awk '{\$1=\"\"; print \$0}' | xclip -selection clipboard"
