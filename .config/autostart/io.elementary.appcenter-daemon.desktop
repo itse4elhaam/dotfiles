@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Pop!_Shop Daemon (disabled)
+Comment=Overrides /etc/xdg/autostart/io.elementary.appcenter-daemon.desktop so AppCenter stays installed but does not start at login.
+Hidden=true
+X-GNOME-Autostart-enabled=false

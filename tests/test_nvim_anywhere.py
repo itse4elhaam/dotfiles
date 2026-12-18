@@ -5,6 +5,7 @@ import shlex
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -67,7 +68,16 @@ class DesktopHandoff(unittest.TestCase):
                 pasted = []
                 keys = []
                 notices = []
+                scopes = []
                 def fake_run(*args, **kwargs):
+                    if args[0] == 'systemd-run':
+                        self.assertEqual(args[1:3], ('--user', '--scope'))
+                        scopes.append(next(arg for arg in args if arg.startswith('--unit='))[7:])
+                        args = args[args.index('--') + 1:]
+                    if args[:3] == ('systemctl', '--user', 'stop'):
+                        self.assertEqual(args[-1], scopes[-1])
+                        scopes.append('stopped')
+                        return subprocess.CompletedProcess(args, 0)
                     if args[0] == 'ghostty':
                         self.assertIn('--font-size=17', args)
                         env = kwargs['env']
@@ -100,9 +110,36 @@ class DesktopHandoff(unittest.TestCase):
                      patch.object(helper, 'run', side_effect=fake_run), \
                      patch.object(helper.subprocess, 'run', side_effect=lambda args, **kw: fake_run(*args, **kw)):
                     helper.main()
+                self.assertEqual(scopes[1:], ['stopped'], 'Popup scope must be stopped once the window closes')
                 self.assertEqual(bool(pasted), not fail_return)
                 self.assertEqual(next(Path(folder).glob('nvim-anywhere/draft-*/draft.md')).read_text(), 'new text')
                 self.assertIn('Return failed' if fail_return else 'Text returned', notices[-1])
+
+
+
+@unittest.skipUnless(subprocess.run(['systemctl', '--user', 'is-system-running'], capture_output=True).stdout.strip() in (b'running', b'degraded'), 'needs a user systemd manager')
+class PopupScope(unittest.TestCase):
+    def test_closing_the_popup_ends_detached_descendants(self):
+        # Stand-in for an LSP: a grandchild in its own session that outlives
+        # the editor process, the way harper-ls outlives a closed popup.
+        scope = helper.editor_scope()
+        with tempfile.TemporaryDirectory() as folder:
+            pid_file = Path(folder) / 'pid'
+            command = ['sh', '-c', f'setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > {pid_file}']
+            try:
+                self.assertEqual(subprocess.run(helper.in_scope(command, scope), timeout=30).returncode, 0)
+                leftover = int(pid_file.read_text())
+                os.kill(leftover, 0)  # Still alive after the editor exited.
+            finally:
+                helper.stop_scope(scope)
+            for _ in range(50):
+                try:
+                    os.kill(leftover, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(.1)
+            else:
+                self.fail(f'Leftover {leftover} survived stopping {scope}')
 
 
 if __name__ == '__main__':

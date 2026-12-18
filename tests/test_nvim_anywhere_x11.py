@@ -64,6 +64,10 @@ class X11Capture(unittest.TestCase):
                     real_run(['xprop', '-root', '-f', '_NET_ACTIVE_WINDOW', '32x', '-set', '_NET_ACTIVE_WINDOW', hex(int(window))], check=True, stdout=subprocess.DEVNULL)
                     real_run(['xdotool', 'windowfocus', '--sync', window], check=True)
                     def launch(args, **kwargs):
+                        if args[0] == 'systemd-run':
+                            args = args[args.index('--') + 1:]
+                        if list(args[:3]) == ['systemctl', '--user', 'stop']:
+                            return subprocess.CompletedProcess(args, 0)
                         if args[0] == 'ghostty':
                             draft = Path(kwargs['env']['NVIM_ANYWHERE_DRAFT'])
                             self.assertEqual(draft.read_text(), text)
