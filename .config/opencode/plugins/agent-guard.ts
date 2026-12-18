@@ -1,0 +1,1 @@
+/home/elhaam/workspace/coding/skills/agent-guardrails/adapters/opencode/agent-guard.ts
