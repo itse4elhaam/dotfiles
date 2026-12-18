@@ -1,0 +1,81 @@
+#!/bin/bash
+# Give desktop dictation the CPU first. Safe to re-run.
+#   install              set everything up (asks sudo via t3-sudo's password file or a tty)
+#   install --uninstall  undo every step
+# What it does:
+#   user:   dictation.slice (CPUWeight 1000), background.slice (CPUWeight 25),
+#           drop-ins for desktop-dictation.service and app-t3code-agents.slice,
+#           dictation-guard.service (freezes capped-*.scope while dictating).
+#   system: Delegate=cpu for user@.service (so CPUWeight works), a
+#           system76-scheduler rule (dictation nice -10, background.slice nice 19).
+set -euo pipefail
+[[ $EUID -ne 0 ]] || { echo 'Run as your normal user, not root.' >&2; exit 1; }
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo=$(cd -- "$here/../.." && pwd)
+share="$HOME/.local/share/dictation-priority"
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+delegate=/etc/systemd/system/user@.service.d/delegate.conf
+kdl=/etc/system76-scheduler/process-scheduler/dictation.kdl
+pwfile="$HOME/.t3/userdata/.secrets/sudo-password"
+
+S() {
+  if sudo -n true 2>/dev/null; then sudo "$@"
+  elif [[ -r $pwfile ]]; then sudo -S -p '' "$@" < "$pwfile"
+  else sudo "$@"; fi
+}
+write_root() { # write_root <dest> <content>
+  local tmp; tmp=$(mktemp); printf '%s\n' "$2" > "$tmp"; chmod 644 "$tmp"
+  S install -D -m 644 "$tmp" "$1"; rm -f "$tmp"
+}
+dictation_pids() {
+  local cg; cg=$(systemctl --user show -p ControlGroup --value desktop-dictation.service)
+  [[ -n $cg ]] && cat "/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null || true
+}
+
+if [[ ${1:-} == --uninstall ]]; then
+  systemctl --user disable --now dictation-guard.service 2>/dev/null || true  # ExecStopPost thaws
+  "$share/dictation-guard" thaw 2>/dev/null || true
+  rm -f "$unit_dir/dictation-guard.service" "$unit_dir/dictation.slice" "$unit_dir/background.slice" \
+    "$unit_dir/desktop-dictation.service.d/priority.conf" "$unit_dir/app-t3code-agents.slice.d/low-priority.conf" \
+    "$HOME/.local/bin/dictation-guard"
+  rm -rf "$share"
+  systemctl --user daemon-reload
+  systemctl --user set-property --runtime desktop-dictation.service CPUWeight= IOWeight= 2>/dev/null || true
+  S rm -f "$kdl"
+  write_root "$delegate" $'[Service]\nDelegate=pids memory io'
+  S systemctl daemon-reload
+  S systemctl reload com.system76.Scheduler.service 2>/dev/null || true
+  for pid in $(dictation_pids); do S renice -n 0 -p "$pid" >/dev/null || true; done
+  echo "dictation-priority removed. cpu delegation ends at next login; capped.sh falls back to app.slice."
+  exit 0
+fi
+
+python3 -I -m py_compile "$here/dictation-guard"
+install -D -m 755 "$here/dictation-guard" "$share/dictation-guard"
+install -d "$HOME/.local/bin"
+ln -sfn "$share/dictation-guard" "$HOME/.local/bin/dictation-guard"
+for f in dictation.slice background.slice dictation-guard.service; do
+  install -D -m 644 "$here/$f" "$unit_dir/$f"
+done
+"$repo/systemd-user/install" >/dev/null   # links the dictation + agents drop-ins, reloads
+
+# System side: delegate cpu so CPUWeight is real; scheduler rule for nice.
+write_root "$delegate" $'[Service]\nDelegate=pids memory io cpu'
+S systemctl daemon-reload
+S install -D -m 644 "$here/system76-dictation.kdl" "$kdl"
+S systemctl reload com.system76.Scheduler.service || S systemctl restart com.system76.Scheduler.service
+
+# The user manager reads its controllers only at start; re-exec it (keeps every unit running).
+U="/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service"
+if ! grep -qw cpu "$U/cgroup.subtree_control"; then
+  systemctl --user daemon-reexec
+  sleep 1
+fi
+systemctl --user daemon-reload
+systemctl --user start dictation.slice background.slice
+# Live boost without restarting dictation; its Slice= move happens on its next start.
+systemctl --user set-property --runtime desktop-dictation.service CPUWeight=1000 IOWeight=1000 || true
+for pid in $(dictation_pids); do S renice -n -10 -p "$pid" >/dev/null || true; done
+systemctl --user enable dictation-guard.service
+systemctl --user restart dictation-guard.service
+echo "dictation-priority installed. Undo: $here/install --uninstall"

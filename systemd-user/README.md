@@ -9,3 +9,8 @@ Drop-ins for user units whose main unit file is generated or owned elsewhere. `.
   - `papa-nov21-youtube-delivery`: render-and-upload job, main unit installed by its build. Disabled as of 18 Dec 2026; the cap applies if it is started again.
 
 `t3-archive` carries the same cap in its own unit file in the t3-archive repo.
+
+Dictation priority (`apps/dictation-priority/install` runs `./install`):
+
+- `desktop-dictation.service.d/priority.conf` moves dictation into `dictation.slice` (CPUWeight 1000) on its next start.
+- `app-t3code-agents.slice.d/low-priority.conf` drops T3 Code agents to CPUWeight 30.

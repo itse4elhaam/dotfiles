@@ -1,0 +1,8 @@
+[Unit]
+Description=Desktop dictation: gets CPU and disk ahead of everything else
+
+[Slice]
+# Effective once the user manager has the cpu controller (see install).
+CPUWeight=1000
+StartupCPUWeight=1000
+IOWeight=1000

@@ -1,0 +1,13 @@
+// Installed to /etc/system76-scheduler/process-scheduler/dictation.kdl by
+// ~/dotfiles/apps/dictation-priority/install. Keeps desktop dictation at nice
+// -10 (children such as transcribe.py and parec included) and heavy
+// background.slice work at nice 19, re-applied on every exec.
+assignments {
+    dictation nice=-10 io=(best-effort)0 {
+        include cgroup="/user.slice/*/dictation.slice/*"
+        include cgroup="/user.slice/*/desktop-dictation.service"
+    }
+    background-heavy nice=19 sched="batch" io="idle" {
+        include cgroup="/user.slice/*/background.slice/*"
+    }
+}
