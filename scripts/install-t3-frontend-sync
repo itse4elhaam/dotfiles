@@ -1,0 +1,17 @@
+#!/bin/bash
+# Install the patched T3 frontend sync: a ~/.local/bin link to the script and a
+# daily systemd user timer. Safe to re-run. It never starts a build itself, and
+# never touches the running T3 app.
+set -euo pipefail
+[[ $EUID -ne 0 ]] || { echo 'Run as your normal user, not root.' >&2; exit 1; }
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+unit_dir="$HOME/.config/systemd/user"
+
+python3 -I -m py_compile "$script_dir/t3-frontend-sync"
+install -d "$HOME/.local/bin"
+ln -sfn "$script_dir/t3-frontend-sync" "$HOME/.local/bin/t3-frontend-sync"
+install -D -m 0644 "$script_dir/t3-frontend-sync.service" "$unit_dir/t3-frontend-sync.service"
+install -D -m 0644 "$script_dir/t3-frontend-sync.timer" "$unit_dir/t3-frontend-sync.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now t3-frontend-sync.timer
+"$HOME/.local/bin/t3-frontend-sync" status

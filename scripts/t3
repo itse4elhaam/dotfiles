@@ -27,6 +27,11 @@ fi
 if [[ -f "$module" ]]; then
     export GTK_MODULES="${GTK_MODULES:+$GTK_MODULES:}$module"
 fi
+# Move a finished patched-frontend build into place while T3 is still closed,
+# so the swap cannot reload an open window. Never builds and never blocks launch.
+if [[ -x "$script_dir/t3-frontend-sync" ]]; then
+    timeout 10 python3 -I "$script_dir/t3-frontend-sync" swap >/dev/null 2>&1 || true
+fi
 # T3 uses this supported override when registering its t3code:// URL handler.
 export T3CODE_DESKTOP_LAUNCHER_PATH="$HOME/.local/bin/t3"
 
