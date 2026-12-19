@@ -41,16 +41,44 @@ than replacing that file. Credentials, sessions, databases, browser data,
 backups, and transient toggle state stay outside Git. Logging in is not the
 backup mechanism for this configuration.
 
-## Dictation shortcuts
+## Keyboard shortcuts
 
-In the composer, tap either Right Alt or Ctrl+Shift+D to start dictation and tap
-again to finish. In Auto mode, holding either shortcut for at least 300 ms
-finishes recording on release. Ctrl+Shift+D still splits a focused terminal.
+At launch, T3 adds the built-in keys back to `keybindings.json` for any built-in
+command that has no entry in the file. They go at the top, and an entry lower in
+the file wins a clash. So:
 
-The `altright` binding requires the physical-key matcher in
-[right-alt.patch](right-alt.patch). The local Linux AppImage for nightly
-`0.1.11-nightly.20261120.4969` includes this change. When upgrading to a stock
-release, check for native Right Alt support or reapply the matcher to that build.
+- To change or disable a built-in key, keep the command in the file with a new
+  key, or with `"when": "false"`. Deleting its lines only brings the default back.
+- Most entries are copies of T3's defaults that T3 wrote itself. Leave them in;
+  removing them only makes the next launch dirty this repo again.
+
+Personal keys:
+
+| Key | Action | Where it works |
+|---|---|---|
+| Ctrl+Tab | Toggle the left sidebar | Everywhere |
+| Ctrl+\` / Ctrl+Shift+\` | Last thread / the one before | Desktop app |
+| Ctrl+Space or Ctrl+Shift+D | Start or finish dictation | Outside the terminal |
+| Ctrl+Alt+J | Toggle the terminal | Everywhere, including inside it |
+| Ctrl+Alt+K | Toggle thread details | Outside the terminal and browser |
+| Ctrl+Alt+L | Toggle the right panel | Outside the terminal |
+| Alt+K / Alt+J | Previous / next turn in the thread | Outside text fields and the terminal |
+| Ctrl+Alt+U | Mark the thread read or unread | Outside the terminal |
+| Ctrl+Alt+O | Pop the thread out into its own window | Outside the terminal |
+| Ctrl+Alt+Q | Quote the selected reply text into the composer | Outside the terminal |
+| Ctrl+Alt+[ / ] | Lower / raise effort | Outside the terminal and browser |
+| Ctrl+Shift+E / N / W | Split / new / close terminal | Inside the terminal |
+
+Ctrl+D, Ctrl+J, Ctrl+N and Ctrl+W reach the shell and Vim inside the terminal.
+Outside it they keep T3's meanings (diff, terminal, new chat, close panel).
+
+PageUp and PageDown in the composer scroll the thread. Hold them to speed up.
+Home and End jump to the top or bottom when the cursor is at the start or end
+of the draft.
+
+T3 can't bind a modifier on its own (Right Alt, Ctrl+Right Shift) or tell left
+from right modifiers. Its parser needs a non-modifier key, and the matcher
+reads `event.key`, which is "Shift" for both Shift keys.
 
 ## Wallpaper and top-bar controls
 
