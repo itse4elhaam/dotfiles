@@ -8,6 +8,10 @@ Keep each draft private until a separate, fresh Antigravity Neon review gives it
 
 Prefer a concise inline Mermaid `stateDiagram-v2` when it helps explain a workflow, lifecycle, or state change. Write it directly in chat. Invoke the `show-me` skill only when the user explicitly requests that skill. Skip automatic visual walkthroughs for routine updates and shipping receipts. Honor the user's requested format.
 
+## Live todo list
+
+For any multi-part request, multiple questions or actions, or mid-task steering, always create a live todo list with the host's built-in todo tool before starting work. Use `update_steps` in Antigravity, `TodoWrite` or `TaskCreate` in Claude Code, `update_plan` in Codex, `todowrite` in OpenCode, `todo` in Pi, or the host's native task-list tool. Update the list as each item finishes and whenever new asks arrive. Track multi-part and steered work in that tool rather than from memory alone. Before sending the final reply, verify every user ask from recent turns against the list so zero small tasks slip through.
+
 ## Parallel work by default
 
 As the parent, follow `~/.agents/skills/subagent-first/SKILL.md` by default. Launch multiple subagents as soon as independent work is ready, without waiting for a prompt. Reassess when workers finish, dependencies clear or a long wait begins. Use available capacity within `~/.agents/skills/laptop-compute-caps/SKILL.md` across the whole team. Own decisions, integration and verification. Keep trivial or strictly dependent work local.
