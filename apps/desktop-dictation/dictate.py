@@ -38,8 +38,16 @@ def paste_shortcut(wm_class):
 
 
 def is_chrome(wm_class):
-    return any(name.lower() in ("google-chrome", "google-chrome-beta", "google-chrome-unstable",
-                                "chromium", "chromium-browser") for name in wm_class)
+    return any(name.lower() in (
+        "google-chrome", "google-chrome-beta", "google-chrome-unstable",
+        "chromium", "chromium-browser",
+        "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev",
+        "brave-browser", "vivaldi-stable", "vivaldi",
+    ) for name in wm_class)
+
+
+def log_diagnostic(message):
+    print(f"dictation: {message}", file=sys.stderr, flush=True)
 
 
 class Recording:
@@ -411,6 +419,7 @@ class Dictation:
                     self.interrupt_paste()
             if self.paste_target and (
                     (event.type == X.FocusOut and event.mode == X.NotifyNormal
+                     and getattr(event, "detail", None) != X.NotifyInferior
                      and event.window.id == self.paste_target[1])
                     or (event.type == X.PropertyNotify and event.atom == self.active_atom)):
                 self.redirect_paste()
@@ -661,6 +670,28 @@ class Dictation:
             pass
         return False
 
+    def has_blocking_pending_events(self):
+        if not self.x.pending_events():
+            return False
+        queue_ = getattr(getattr(self.x, "display", None), "event_queue", None)
+        if queue_ is None:
+            return True
+        xi = getattr(self, "xi", None)
+        chord = getattr(self, "chord", ())
+        for event in queue_:
+            if event.type == X.KeyRelease and event.detail in chord:
+                continue
+            if (xi is not None and getattr(event, "extension", None) == xi
+                    and event.evtype == xinput.RawKeyRelease):
+                code = struct.unpack_from("=I", event.data, 6)[0]
+                if code in chord:
+                    continue
+            if (event.type in (X.FocusIn, X.FocusOut)
+                    and event.mode in (X.NotifyGrab, X.NotifyUngrab)):
+                continue
+            return True
+        return False
+
     def paste_blocked_reason(self, rec, modifiers):
         # Called after syncing inside the server grab, immediately before dispatch.
         if rec.client[0] != "process":
@@ -674,7 +705,7 @@ class Dictation:
         if (rec.clipboard_generation != self.clipboard_generation
                 or rec.clipboard_owner != self.x.get_selection_owner(self.selection.atom)):
             return "Clipboard changed"
-        if self.x.pending_events():
+        if Dictation.has_blocking_pending_events(self):
             return "Desktop changed during dictation"
         if modifiers not in self.lock_masks:
             return "Modifier key held"
@@ -754,6 +785,19 @@ class Dictation:
         self.events()
         if self.recording is not rec:
             return
+        # Briefly allow transient focus jitter (e.g., WM guard / PointerRoot during
+        # modifier release) to settle back onto a valid application window.
+        current_target = self.focus()
+        if (not rec.unsafe and time.monotonic() - rec.released < 0.25
+                and (not current_target[0]
+                     or current_target[1] in (X.NONE, X.PointerRoot)
+                     or not self.focus_inside(*current_target))):
+            def after_focus_settle():
+                if self.recording is rec:
+                    self.commit(text)
+                return False
+            GLib.timeout_add(15, after_focus_settle)
+            return
         timestamp = GdkX11.x11_get_server_time(self.overlay.get_window())
         # GTK can request fresh server time while handling the paste. Keep
         # that conversion distinct from one tagged with the directed event.
@@ -807,6 +851,7 @@ class Dictation:
                 confirm()
                 return False
             unread_timeout = self.pending_read is None and time.monotonic() >= self.replay_deadline
+            log_diagnostic(f"paste interrupted app={rec.app_name} pending_read={self.pending_read} timeout={unread_timeout}")
             restore()
             self.record_history(text, app=rec.app_name, outcome="recovery")
             if self.lock_generation == lock_generation:
@@ -912,8 +957,8 @@ class Dictation:
                     for mask in paste_grabs:
                         focus_window.grab_key(self.v_key, mask, False, X.GrabModeAsync, X.GrabModeSync)
                     pasted = True
-        except error.XError:
-            pass
+        except error.XError as exc:
+            log_diagnostic(f"paste xerror app={rec.app_name} err={exc}")
         finally:
             self.x.ungrab_server()
             self.x.flush()
@@ -924,6 +969,7 @@ class Dictation:
             GLib.timeout_add(max(1, remaining_ms), settle, True)
             self.events()
         else:
+            log_diagnostic(f"paste blocked app={rec.app_name} reason={reason or 'unknown'}")
             self.recover(text, reason=reason)
 
 

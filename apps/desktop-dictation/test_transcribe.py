@@ -762,5 +762,201 @@ class AlwaysAutoPasteTests(unittest.TestCase):
             )
 
 
+class FocusShiftPasteTests(unittest.TestCase):
+    def test_is_chrome_includes_edge_and_chromium_browsers(self):
+        import dictate
+
+        for wm_class in (
+            ("google-chrome", "Google-chrome"),
+            ("chromium", "Chromium"),
+            ("microsoft-edge", "Microsoft-edge"),
+            ("crx__hnpfjngllnobngcgfapefoaidbinmjnm", "Microsoft-edge"),
+            ("brave-browser", "Brave-browser"),
+            ("vivaldi-stable", "Vivaldi-stable"),
+        ):
+            self.assertTrue(dictate.is_chrome(wm_class), wm_class)
+        for wm_class in (
+            ("ghostty", "Ghostty"),
+            ("Navigator", "firefox"),
+            ("com.t3tools.t3code", "com.t3tools.T3Code"),
+        ):
+            self.assertFalse(dictate.is_chrome(wm_class), wm_class)
+
+    def test_has_blocking_pending_events_filters_benign_events(self):
+        import struct
+        import dictate
+        from Xlib import X
+        from Xlib.ext import xinput
+
+        def make_raw_event(evtype, keycode):
+            return SimpleNamespace(
+                type=35,  # X11 GenericEvent
+                extension=131,
+                evtype=evtype,
+                data=b"\x00" * 6 + struct.pack("=I", keycode),
+            )
+
+        def make_app(queue):
+            return SimpleNamespace(
+                xi=131,
+                chord={64, 133, 134},
+                x=SimpleNamespace(
+                    pending_events=lambda: len(queue),
+                    display=SimpleNamespace(event_queue=queue),
+                ),
+            )
+
+        self.assertFalse(dictate.Dictation.has_blocking_pending_events(make_app([])))
+        self.assertFalse(
+            dictate.Dictation.has_blocking_pending_events(
+                make_app([SimpleNamespace(type=X.KeyRelease, detail=64)])
+            )
+        )
+        self.assertFalse(
+            dictate.Dictation.has_blocking_pending_events(
+                make_app([make_raw_event(xinput.RawKeyRelease, 133)])
+            )
+        )
+        self.assertFalse(
+            dictate.Dictation.has_blocking_pending_events(
+                make_app([SimpleNamespace(type=X.FocusOut, mode=X.NotifyGrab)])
+            )
+        )
+        self.assertFalse(
+            dictate.Dictation.has_blocking_pending_events(
+                make_app([SimpleNamespace(type=X.FocusIn, mode=X.NotifyUngrab)])
+            )
+        )
+        # Blocking events must still fail closed.
+        self.assertTrue(
+            dictate.Dictation.has_blocking_pending_events(
+                make_app([make_raw_event(xinput.RawKeyPress, 23)])
+            )
+        )
+        self.assertTrue(
+            dictate.Dictation.has_blocking_pending_events(
+                make_app([make_raw_event(xinput.RawKeyRelease, 23)])
+            )
+        )
+        self.assertTrue(
+            dictate.Dictation.has_blocking_pending_events(
+                make_app([SimpleNamespace(type=X.FocusOut, mode=X.NotifyNormal)])
+            )
+        )
+        self.assertTrue(
+            dictate.Dictation.has_blocking_pending_events(
+                make_app([SimpleNamespace(type=X.PropertyNotify, atom=1)])
+            )
+        )
+        # Minimal mock without event_queue fails closed when pending_events() > 0.
+        opaque_app = SimpleNamespace(x=SimpleNamespace(pending_events=lambda: 1))
+        self.assertTrue(dictate.Dictation.has_blocking_pending_events(opaque_app))
+
+    def test_paste_blocked_reason_allows_benign_chord_release_in_queue(self):
+        import struct
+        import dictate
+        from Xlib import X, XK
+        from Xlib.ext import xinput
+
+        client = ("process", 42, 4200)
+        benign_queue = [
+            SimpleNamespace(
+                type=35,  # X11 GenericEvent
+                extension=131,
+                evtype=xinput.RawKeyRelease,
+                data=b"\x00" * 6 + struct.pack("=I", 64),
+            ),
+            SimpleNamespace(type=X.FocusOut, mode=X.NotifyGrab),
+        ]
+        app = SimpleNamespace(
+            xi=131,
+            chord={64, 133},
+            x=SimpleNamespace(
+                pending_events=lambda: len(benign_queue),
+                display=SimpleNamespace(event_queue=benign_queue),
+                get_selection_owner=lambda atom: 0,
+            ),
+            selection=SimpleNamespace(atom=1, client_id=lambda xid: client),
+            clipboard_generation=0,
+            lock_masks={0},
+            focus=lambda: (100, 101),
+            focus_inside=lambda active, focused: (active, focused) == (100, 101),
+            keyboard_available=lambda: True,
+        )
+        rec = SimpleNamespace(
+            unsafe=False,
+            target=(100, 101),
+            client=client,
+            app_name="Microsoft-edge",
+            paste_keys=(XK.XK_Control_L, XK.XK_v),
+            clipboard_generation=0,
+            clipboard_owner=0,
+            backup=SimpleNamespace(ready=True),
+        )
+        self.assertIsNone(dictate.Dictation.paste_blocked_reason(app, rec, 0))
+
+        benign_queue.append(
+            SimpleNamespace(
+                type=35,  # X11 GenericEvent
+                extension=131,
+                evtype=xinput.RawKeyPress,
+                data=b"\x00" * 6 + struct.pack("=I", 23),
+            )
+        )
+        self.assertEqual(
+            dictate.Dictation.paste_blocked_reason(app, rec, 0),
+            "Desktop changed during dictation",
+        )
+
+    def test_events_ignores_focus_out_notify_inferior(self):
+        import dictate
+        from Xlib import X
+
+        interrupted = []
+        queue = [
+            SimpleNamespace(
+                type=X.FocusOut,
+                mode=X.NotifyNormal,
+                detail=X.NotifyInferior,
+                window=SimpleNamespace(id=101),
+            )
+        ]
+
+        class FakeX:
+            def pending_events(self):
+                return len(queue)
+
+            def next_event(self):
+                return queue.pop(0)
+
+        app = SimpleNamespace(
+            x=FakeX(),
+            xi=131,
+            paste_target=(100, 101),
+            active_atom=999,
+            selection=SimpleNamespace(recipient=None, replay=None, gestures={}, press_time=None),
+            recording=None,
+            v_key=55,
+            root=object(),
+            chord={64, 133},
+            event_idle=None,
+            redirect_paste=lambda: interrupted.append("redirect"),
+        )
+        dictate.Dictation.events(app)
+        self.assertEqual(interrupted, [])
+
+        # A real FocusOut (NotifyAncestor/NotifyNonlinear) must still redirect.
+        queue.append(
+            SimpleNamespace(
+                type=X.FocusOut,
+                mode=X.NotifyNormal,
+                detail=X.NotifyAncestor,
+                window=SimpleNamespace(id=101),
+            )
+        )
+        dictate.Dictation.events(app)
+        self.assertEqual(interrupted, ["redirect"])
+
+
 if __name__ == "__main__":
     unittest.main()
