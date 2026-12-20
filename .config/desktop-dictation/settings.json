@@ -159,7 +159,15 @@
       "term": "Talha",
       "aliases": [
         "Talaha",
-        "Putal Ha"
+        "Putal Ha",
+        "Salha",
+        "Tala"
+      ]
+    },
+    {
+      "term": "Talha's",
+      "aliases": [
+        "Talhaz"
       ]
     },
     {
@@ -283,7 +291,8 @@
     {
       "term": "Postplan",
       "aliases": [
-        "post plan"
+        "post plan",
+        "post-plan"
       ]
     },
     {
@@ -358,7 +367,9 @@
         "sub-baynet",
         "sub-variant",
         "sub-AID",
-        "subvisions"
+        "subvisions",
+        "sub agent",
+        "sub-agent"
       ]
     },
     {
@@ -377,7 +388,8 @@
         "side shift",
         "aside ship",
         "sub shape",
-        "sideship"
+        "sideship",
+        "side ship"
       ]
     },
     {
@@ -486,6 +498,19 @@
     {
       "term": "eval",
       "aliases": []
+    },
+    {
+      "term": "Google Colab",
+      "aliases": [
+        "Google Collab"
+      ]
+    },
+    {
+      "term": "Higgsfield",
+      "aliases": [
+        "Higgs field",
+        "Hicks field"
+      ]
     }
   ]
 }
