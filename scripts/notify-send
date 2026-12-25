@@ -96,4 +96,5 @@ while (($#)); do
     esac
 done
 
-exec "$real" --hint=boolean:suppress-sound:true "${out[@]}"
+# byte, not boolean: libnotify 0.7 rejects boolean hints and drops the notification.
+exec "$real" --hint=byte:suppress-sound:1 "${out[@]}"
