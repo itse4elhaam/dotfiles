@@ -50,7 +50,7 @@ class NotifySendDndTests(unittest.TestCase):
     def test_dnd_on_downgrades_every_urgency_form(self):
         got = self.run_shim("-u", "critical", "--urgency=critical", "-ucritical",
                             "--urgency", "critical", "-u", "low", "T", "B", dnd="on")
-        self.assertEqual(got, ["--hint=boolean:suppress-sound:true",
+        self.assertEqual(got, ["--hint=byte:suppress-sound:1",
                                "-u", "normal", "--urgency=normal", "-unormal",
                                "--urgency", "normal", "-u", "low", "T", "B"])
 
@@ -59,13 +59,13 @@ class NotifySendDndTests(unittest.TestCase):
                             "-h", "byte:urgency:0", "-h", "string:sound-name:bell",
                             "--hint=string:sound-file:/x.oga", "-hstring:x-foo:bar",
                             "T", dnd="on")
-        self.assertEqual(got, ["--hint=boolean:suppress-sound:true",
+        self.assertEqual(got, ["--hint=byte:suppress-sound:1",
                                "-h", "byte:urgency:1", "--hint=int:urgency:1",
                                "-h", "byte:urgency:0", "-hstring:x-foo:bar", "T"])
 
     def test_dnd_on_leaves_option_values_and_body_alone(self):
         got = self.run_shim("-a", "critical", "-t", "5000", "critical", "--", "-u", dnd="on")
-        self.assertEqual(got, ["--hint=boolean:suppress-sound:true",
+        self.assertEqual(got, ["--hint=byte:suppress-sound:1",
                                "-a", "critical", "-t", "5000", "critical", "--", "-u"])
 
     def test_reads_dnd_from_gsettings(self):
@@ -77,6 +77,16 @@ class NotifySendDndTests(unittest.TestCase):
     def test_unreadable_dnd_state_counts_as_on(self):
         self.gsettings('exit 1\n')
         self.assertEqual(self.run_shim("-u", "critical", "T")[1:3], ["-u", "normal"])
+
+    @unittest.skipUnless(Path("/usr/bin/notify-send").exists(), "needs notify-send")
+    def test_real_binary_accepts_the_added_hint(self):
+        """The real notify-send exits on a hint type it doesn't know, losing the
+        notification. A dead bus address keeps this one off the screen."""
+        env = {"PATH": str(self.bin), "NOTIFY_DND": "on", "NOTIFY_SEND_REAL": "/usr/bin/notify-send",
+               "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"}
+        result = subprocess.run([str(SHIM), "T"], env=env, capture_output=True, text=True, timeout=10)
+        self.assertNotIn("Invalid hint", result.stderr)
+        self.assertIn("connect", result.stderr)
 
     def test_refuses_to_exec_itself(self):
         env = {"PATH": str(self.bin), "NOTIFY_SEND_REAL": str(SHIM), "NOTIFY_DND": "off"}
