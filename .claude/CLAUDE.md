@@ -38,6 +38,10 @@ For heavy local work, follow `~/.agents/skills/laptop-compute-caps/SKILL.md`. St
 
 The user explicitly lifted the Claude ban on 2026-11-17. Claude is permitted. The user paused the Claude usage guard (`claude-usage-guard.timer`) on 2026-11-18. Leave it disabled until they ask to turn it back on.
 
+## Never compromise quality for speed
+
+Keep reviews, verification depth and correctness checks intact whatever the ETA. Go faster through better scoping, parallelism and offloaded compute, within the parallel-work and compute permissions in force. Drop a quality gate only when Elhaam explicitly asks (Elhaam, 2026-12-25).
+
 ## Research depth under speed pressure
 
 Under tight deadlines or requests to move faster, speed up by parallelizing execution with subagents and batched steps. Keep full research depth and carry those findings into implementation. Never trim research or abandon findings to beat the clock. Spending 9 of 10 minutes on research is the right trade when it secures the right direction. If full rigor still cannot fit the budget after parallelizing, say so early instead of cutting corners silently.
