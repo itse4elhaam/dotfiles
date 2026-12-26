@@ -60,7 +60,7 @@ class CleanupTests(unittest.TestCase):
         repo_settings = Path(__file__).resolve().parents[2] / ".config/desktop-dictation/settings.json"
         settings = read_settings(repo_settings)
         words = settings.get("speechCustomWords", [])
-        self.assertEqual(len(words), 69)
+        self.assertEqual(len(words), 72)
         for entry in words:
             term = entry["term"]
             for spelling in [term, *entry.get("aliases", [])]:
