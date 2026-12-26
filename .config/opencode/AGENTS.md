@@ -1,8 +1,6 @@
-## Neon review before publication
+## Neon review on request
 
-Follow `~/.agents/skills/neon-review/SKILL.md` before uploading, updating, or publishing any Postplan, including draft uploads and pages Antigravity Neon wrote. Follow it for other reader-facing prose too, unless Antigravity Neon wrote the entire final text. Outside Postplan, internal notes, routine progress updates, operational receipts, and the review itself are exempt.
-
-Keep each draft private until a separate, fresh Antigravity Neon review gives it at least 9.5/10 for readability and at least 9.5/10 for comprehension. Never score your own work, even when running on Neon. Repeat Neon review after any edit.
+When Elhaam explicitly asks for a Neon review, follow `~/.agents/skills/neon-review/SKILL.md`. Only that ask triggers one; publish and post without it otherwise.
 
 ## Explaining workflows
 
@@ -46,12 +44,50 @@ Five canonical roles, each using its own name as the `Status:` string: `needs-tr
 
 Single-context — one `CONTEXT.md` + `docs/adr/` at the repo root (a `CONTEXT-MAP.md` switches to multi-context where present). See `docs/agents/domain.md`.
 
+## Destructive paths and installs
+
+Never test a destructive or refusal path against live resources: Colab runtimes, renders, capped jobs, his files or T3 state. Test against a mock, a dry run, or a throwaway resource you created. Install or swap a binary with `safe-install`, never plain `mv`/`cp`, and rely on it only after it prints `verified:`. When `agent-guard` blocks a command, follow its "Instead" and don't work around it (Dec 19, 2026: an unverified swap plus a live `colab stop --all` killed every render).
+
 ## Screen readers and accessibility settings
 
 Never enable screen readers, Orca, speech-dispatcher, accessibility speech, or desktop accessibility settings. Never set `ScreenReaderEnabled`, `screen-reader-enabled`, or `toolkit-accessibility` to true, even temporarily for testing. Never unmask speech services or remove the speech safeguards. This applies to every task, including Neovim textbox integration. Only a new, explicit user request to enable speech can override this rule.
+
+## Media on Google Drive
+
+On Elhaam’s workstation, open archived media, captions and receipts under `~/GoogleDrive/` before downloading an SSD copy. The mount is read-only. For content projects, `content:` maps to `~/GoogleDrive/Content/`. Publish through the project’s authorized uploader and verify the Drive file and build receipt. Use writable scratch for an encode, and keep a large local copy only for a specific remaining step or retention request. Follow the project’s storage and cleanup rules.
 
 ## Compute permission
 
 Remote compute is off by default. Never install or launch boxes.dev or wake any of its machines. Agent 37 requires Elhaam's explicit permission for each specific run, including submitting work to an existing instance, starting one, or resuming one. This applies to delegated work, retries that start another run, and scheduled jobs. Account setup and earlier approvals do not authorize a run.
 
 For heavy local work, follow `~/.agents/skills/laptop-compute-caps/SKILL.md`. Stay within 60% CPU and 85% RAM, and raise CPU through the away tiers only when that skill allows them.
+
+## HTML design
+
+When creating or revising any HTML explainer, report, Postplan page, comparison, visualization, or demo, read and apply `~/.agents/skills/impeccable/SKILL.md` by default. Follow any visual direction the user specifies and use the project’s design system for UI that ships in a product.
+
+## TrueDevs GitHub handles
+
+When Elhaam names a teammate for a GitHub mention, assignment or review, use these handles:
+
+- Noman: `NomanBinBasheer`
+- Talha: `itstalhasattar`
+- Abdullah: `abd-farooqi`
+- Salman: `salman-farooqi`
+- Ali Hassan: unconfirmed. `AliHassanChaudhry` is the TrueDevs-Inc org member, and Elhaam suggested `alihassan25`. Ask before tagging.
+
+## Break the spec before building
+
+Mandatory before coding any multi-file feature, designing a pipeline, or splitting work into tickets/subagents (including mid-thread pivots): follow `~/.agents/skills/break-the-spec/SKILL.md`. Skip only for trivial one-file fixes.
+
+## 12-hour clock times
+
+Write every clock time for Elhaam in 12-hour format with AM/PM and time zone (e.g. "9:30 PM PKT", "12 AM to 6 AM PKT"), never 24-hour. Use 24-hour/ISO only where machines read it (code, cron, logs, filenames).
+
+## Never group threads unasked
+
+Leave every T3 Code thread's group unchanged unless Elhaam explicitly asks to group, regroup, or ungroup threads. Settling, renaming, snoozing, or cleaning up never authorizes calling `t3_thread_group`.
+
+## Uninterrupted work
+
+Never interrupt Elhaam's active desktop session: leave focus, pointer, clipboard, windows, audio, and running apps alone; never open visible test windows or restart/reload user apps; use headless tests or T3's sidebar browser only.

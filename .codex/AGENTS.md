@@ -1,8 +1,6 @@
-## Neon review before publication
+## Neon review on request
 
-Follow `~/.agents/skills/neon-review/SKILL.md` before uploading, updating, or publishing any Postplan, including draft uploads and pages Antigravity Neon wrote. Follow it for other reader-facing prose too, unless Antigravity Neon wrote the entire final text. Outside Postplan, internal notes, routine progress updates, operational receipts, and the review itself are exempt.
-
-Keep each draft private until a separate, fresh Antigravity Neon review gives it at least 9.5/10 for readability and at least 9.5/10 for comprehension. Never score your own work, even when running on Neon. Repeat Neon review after any edit.
+When Elhaam explicitly asks for a Neon review, follow `~/.agents/skills/neon-review/SKILL.md`. Only that ask triggers one; publish and post without it otherwise.
 
 ## Explaining workflows
 
@@ -16,9 +14,9 @@ For any multi-part request, multiple questions or actions, or mid-task steering,
 
 By default, follow `~/.agents/skills/provider-neutral/SKILL.md` when creating or extending reusable tools, CLIs, MCP servers, and integrations. Give every installed agent with shell access the same core capability through a documented CLI and shared skill. Preserve requested interfaces, permissions, and credential boundaries. Verify each available entry point without starting or interrupting interactive sessions.
 
-## Parallel work by default
+## Parallel work only when asked
 
-As the parent, follow `~/.agents/skills/subagent-first/SKILL.md` by default. Launch multiple subagents as soon as independent work is ready, without waiting for a prompt. Reassess when workers finish, dependencies clear or a long wait begins. Use available capacity within `~/.agents/skills/laptop-compute-caps/SKILL.md` across the whole team. Own decisions, integration and verification. Keep trivial or strictly dependent work local.
+Do not fan out subagents by default. Follow `~/.agents/skills/subagent-first/SKILL.md` only when the user invokes `/subagent-first` or explicitly asks for parallel subagents. Otherwise work locally, delegating at most a single subagent when it clearly saves context. Stay within `~/.agents/skills/laptop-compute-caps/SKILL.md`.
 
 ## Chat access
 
@@ -28,6 +26,10 @@ Before reading WhatsApp or Discord, follow the corresponding `~/.agents/skills/w
 
 Follow `~/.agents/skills/uninterrupted-work/SKILL.md` for all machine interactions, including tests, automation and delegated work. Never disrupt the user's session, take focus, simulate desktop input, open pop-ups, reload or restart their apps. Use only the T3 sidebar browser for T3 Code UI work. Never drive the Electron app. Find a non-disruptive alternative and report any verification gap.
 
+## Destructive paths and installs
+
+Never test a destructive or refusal path against live resources: Colab runtimes, renders, capped jobs, his files or T3 state. Test against a mock, a dry run, or a throwaway resource you created. Install or swap a binary with `safe-install`, never plain `mv`/`cp`, and rely on it only after it prints `verified:`. When `agent-guard` blocks a command, follow its "Instead" and don't work around it (Dec 19, 2026: an unverified swap plus a live `colab stop --all` killed every render).
+
 ## Screen readers and accessibility settings
 
 Never enable screen readers, Orca, speech-dispatcher, accessibility speech, or desktop accessibility settings. Never set `ScreenReaderEnabled`, `screen-reader-enabled`, or `toolkit-accessibility` to true, even temporarily for testing. Never unmask speech services or remove the speech safeguards. This applies to every task, including Neovim textbox integration. Only a new, explicit user request to enable speech can override this rule.
@@ -35,6 +37,10 @@ Never enable screen readers, Orca, speech-dispatcher, accessibility speech, or d
 ## Codex fast mode
 
 Keep Codex fast mode disabled. Do not enable fast mode, set `service_tier` to `fast`, or select a priority/fast service tier in T3 Code, including for delegated tasks. Use the default service tier. Only a new, explicit user request to re-enable fast mode overrides this rule.
+
+## Media on Google Drive
+
+On Elhaam’s workstation, open archived media, captions and receipts under `~/GoogleDrive/` before downloading an SSD copy. The mount is read-only. For content projects, `content:` maps to `~/GoogleDrive/Content/`. Publish through the project’s authorized uploader and verify the Drive file and build receipt. Use writable scratch for an encode, and keep a large local copy only for a specific remaining step or retention request. Follow the project’s storage and cleanup rules.
 
 ## Compute permission
 
@@ -59,3 +65,37 @@ Under tight deadlines or requests to move faster, speed up by parallelizing exec
 By default, read and follow `~/.agents/skills/conclude-thread/SKILL.md` for independently actionable one-shot implementation tickets and when working a `side-ship` brief. A one-shot ticket asks for a concrete change with a clear outcome and enough context to carry it through without a separate scoping decision. Apply the workflow even when the user omits the skill name.
 
 Use the authorization already in force for each step. A side-ship brief carries its existing authorization to open a PR, merge after required checks and reviews, and sync the live copy. Honor explicit holds, named finalizers, review or release gates, and the requested stopping point. For analysis, plans, or drafts, deliver the requested artifact and stop there. If a landing step needs authorization or a decision, finish the independent work and report what's pending.
+
+## GitHub CLI only
+
+Use `gh` for every GitHub read and write. Never use the GitHub connector or any of its tools, including for lookups or fallback. Follow `~/.agents/skills/github-cli-only/SKILL.md` whenever work involves GitHub, and carry this rule into delegated work. If `gh` is unavailable or the effective account is wrong, report the blocker.
+
+## HTML design
+
+When creating or revising any HTML explainer, report, Postplan page, comparison, visualization, or demo, read and apply `~/.agents/skills/impeccable/SKILL.md` by default. Follow any visual direction the user specifies and use the project’s design system for UI that ships in a product.
+
+## TrueDevs GitHub handles
+
+When Elhaam names a teammate for a GitHub mention, assignment or review, use these handles:
+
+- Noman: `NomanBinBasheer`
+- Talha: `itstalhasattar`
+- Abdullah: `abd-farooqi`
+- Salman: `salman-farooqi`
+- Ali Hassan: unconfirmed. `AliHassanChaudhry` is the TrueDevs-Inc org member, and Elhaam suggested `alihassan25`. Ask before tagging.
+
+## Break the spec before building
+
+Mandatory before coding any multi-file feature, designing a pipeline, or splitting work into tickets/subagents (including mid-thread pivots): follow `~/.agents/skills/break-the-spec/SKILL.md`. Skip only for trivial one-file fixes.
+
+## 12-hour clock times
+
+Write every clock time for Elhaam in 12-hour format with AM/PM and time zone (e.g. "9:30 PM PKT", "12 AM to 6 AM PKT"), never 24-hour. Use 24-hour/ISO only where machines read it (code, cron, logs, filenames).
+
+## Never group threads unasked
+
+Leave every T3 Code thread's group unchanged unless Elhaam explicitly asks to group, regroup, or ungroup threads. Settling, renaming, snoozing, or cleaning up never authorizes calling `t3_thread_group`.
+
+## Uninterrupted work
+
+Never interrupt Elhaam's active desktop session: leave focus, pointer, clipboard, windows, audio, and running apps alone; never open visible test windows or restart/reload user apps; use headless tests or T3's sidebar browser only.

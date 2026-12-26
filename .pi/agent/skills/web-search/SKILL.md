@@ -1,6 +1,7 @@
 ---
 name: web-search
 description: Web search and page content extraction via DuckDuckGo. No API key required. Use for searching documentation, facts, or any web content.
+disable-model-invocation: true
 ---
 
 # Web Search
