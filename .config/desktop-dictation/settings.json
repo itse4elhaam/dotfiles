@@ -136,7 +136,8 @@
     {
       "term": "ElhaamThinks",
       "aliases": [
-        "IlanThinks"
+        "IlanThinks",
+        "Ilhan Things"
       ]
     },
     {
@@ -145,7 +146,9 @@
         "Naman",
         "Numan",
         "Numar",
-        "Noma's"
+        "Noma's",
+        "Nuan",
+        "Noan"
       ]
     },
     {
@@ -486,6 +489,26 @@
     {
       "term": "eval",
       "aliases": []
+    },
+    {
+      "term": "ElevenLabs",
+      "aliases": [
+        "11 labs",
+        "Elevan Labs"
+      ]
+    },
+    {
+      "term": "subagents",
+      "aliases": [
+        "sub-agents",
+        "sub agents"
+      ]
+    },
+    {
+      "term": "Munshi",
+      "aliases": [
+        "Munchi"
+      ]
     }
   ]
 }
