@@ -1,0 +1,13 @@
+[Unit]
+Description=Scroll T3 Code chat timeline while typing (Alt+K/J, Alt+PageUp/PageDown)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Environment=NO_AT_BRIDGE=1
+ExecStart=/usr/bin/python3 %h/.local/bin/t3-chat-scroll.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

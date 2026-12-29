@@ -35,10 +35,14 @@ fi
 # T3 uses this supported override when registering its t3code:// URL handler.
 export T3CODE_DESKTOP_LAUNCHER_PATH="$HOME/.local/bin/t3"
 
+# Enable local CDP for non-invasive UI extensions (e.g. t3-copy-mode.service).
+cdp_port="${T3_CDP_PORT:-9333}"
+cdp_flag="--remote-debugging-port=$cdp_port"
+
 if [[ "${1:-}" == --foreground ]]; then
     shift
-    exec env DISPLAY="${DISPLAY:-:0}" "$appimage" --no-sandbox "$@"
+    exec env DISPLAY="${DISPLAY:-:0}" "$appimage" --no-sandbox "$cdp_flag" "$@"
 fi
 
-nohup env DISPLAY="${DISPLAY:-:0}" "$appimage" --no-sandbox "$@" >/dev/null 2>&1 &
+nohup env DISPLAY="${DISPLAY:-:0}" "$appimage" --no-sandbox "$cdp_flag" "$@" >/dev/null 2>&1 &
 echo "T3 Code launched (PID $!)"

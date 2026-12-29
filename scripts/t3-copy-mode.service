@@ -1,0 +1,13 @@
+[Unit]
+Description=T3 Code tmux-style Copy Mode & native Cite injector (CDP)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Environment=T3_CDP_PORT=9333
+ExecStart=/home/elhaam/.nvm/versions/node/v24.15.0/bin/node %h/.local/bin/t3-copy-mode.mjs
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target
