@@ -253,18 +253,58 @@
     return w.nextNode();
   }
 
+  function findLastTextIn(rootEl) {
+    if (!rootEl) return null;
+    const w = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        return n.textContent && n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      },
+    });
+    let last = null, n;
+    while ((n = w.nextNode())) last = n;
+    return last;
+  }
+
   function findVisibleAssistantAnchor(which = "lastVisible") {
     const sources = [...document.querySelectorAll("[data-assistant-citation-source]")];
     const vh = window.innerHeight;
     if (sources.length > 0) {
       if (which === "first") return findFirstTextIn(sources[0]);
       if (which === "last") return findFirstTextIn(sources[sources.length - 1]);
+      // Prefer the assistant message covering the center of the viewport (works on older scrolled messages!)
+      const centerY = vh * 0.45;
       const visible = sources.filter((el) => {
         const r = el.getBoundingClientRect();
         return r.bottom > 70 && r.top < vh - 160 && r.height > 10;
       });
-      const target = visible.length ? visible[visible.length - 1] : sources[sources.length - 1];
-      return findFirstTextIn(target);
+      if (visible.length) {
+        const centered = visible.find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.top <= centerY && r.bottom >= centerY;
+        });
+        const target = centered || visible.reduce((best, el) => {
+          const rb = best.getBoundingClientRect();
+          const re = el.getBoundingClientRect();
+          const db = Math.abs((rb.top + rb.bottom) / 2 - centerY);
+          const de = Math.abs((re.top + re.bottom) / 2 - centerY);
+          return de < db ? el : best;
+        });
+        // Pick the text node closest to the viewport center inside this message
+        const w = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
+          acceptNode(n) {
+            return n.textContent && n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+          },
+        });
+        let bestNode = null, bestDist = Infinity, tn;
+        while ((tn = w.nextNode())) {
+          const r = tn.parentElement?.getBoundingClientRect();
+          if (!r || r.bottom < 70 || r.top > vh - 160) continue;
+          const dist = Math.abs((r.top + r.bottom) / 2 - centerY);
+          if (dist < bestDist) { bestDist = dist; bestNode = tn; }
+        }
+        return bestNode || findFirstTextIn(target);
+      }
+      return findFirstTextIn(sources[sources.length - 1]);
     }
     const vw = window.innerWidth;
     const minX = vw > 900 ? 260 : 40;
@@ -603,7 +643,7 @@
     const baseY = dir === "backward" ? beforeRect.top : beforeRect.bottom;
     const targetX = goalX ?? (beforeRect.left + 4);
 
-    const yMults = [0.6, 1.15, 1.75, 2.5, 3.5];
+    const yMults = [0.6, 1.15, 1.75, 2.5, 3.5, 5.0, 7.0];
     const xTries = [targetX, beforeRect.left + 4, Math.max(300, targetX - 60)];
     for (const m of yMults) {
       const py = baseY + sign * lineH * m;
@@ -624,6 +664,26 @@
           sel.collapse(r.startContainer, r.startOffset);
         }
         return;
+      }
+    }
+
+    // If we hit the top/bottom edge of an assistant message, cross cleanly into the
+    // previous/next assistant message in the thread (works across all older turns!).
+    const curEl = prevNode ? (prevNode.nodeType === 1 ? prevNode : prevNode.parentElement) : null;
+    const curMsg = curEl?.closest("[data-assistant-citation-source]");
+    const allMsgs = [...document.querySelectorAll("[data-assistant-citation-source]")];
+    if (curMsg && allMsgs.length > 1) {
+      const idx = allMsgs.indexOf(curMsg);
+      const nextIdx = dir === "backward" ? idx - 1 : idx + 1;
+      if (nextIdx >= 0 && nextIdx < allMsgs.length) {
+        const nextMsg = allMsgs[nextIdx];
+        const targetNode = dir === "backward" ? findLastTextIn(nextMsg) : findFirstTextIn(nextMsg);
+        if (targetNode) {
+          const off = dir === "backward" ? Math.max(0, (targetNode.textContent || "").length - 1) : 0;
+          if (alter === "extend") sel.extend(targetNode, off);
+          else sel.collapse(targetNode, off);
+          return;
+        }
       }
     }
   }
