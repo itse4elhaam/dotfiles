@@ -246,24 +246,52 @@ class ClipboardBackup:
         self.failed = True
         self.fail_reason = reason
 
-    # Gtk.Clipboard.set_image on Pop!_OS advertises one pixbuf through these
-    # encoders in order. ICO cannot encode a large screenshot. Match pure
-    # image-only offers so we back up lossless image/png without tripping on
-    # ICO or BMP encoders, while keeping compound offers (e.g. PNG + project
-    # data) intact.
-    _gtk_image_offer = (
-        "TIMESTAMP", "TARGETS", "MULTIPLE", "SAVE_TARGETS", "image/png", "image/jpeg",
-        "image/bmp", "image/x-bmp", "image/x-MS-bmp", "image/x-icon", "image/x-ico",
-        "image/x-win-bitmap", "image/vnd.microsoft.icon", "application/ico",
-        "image/ico", "image/icon", "text/ico", "image/tiff",
-    )
-    _image_only_extras = {"application/ico", "text/ico"}
+    # Known-derived / unreplayable raster image encodings that duplicate
+    # lossless image/png (GTK set_image, Qt/Flameshot, etc.). When image/png
+    # is present we drop only these duplicates, preserving editable or
+    # non-raster formats like image/svg+xml, image/x-inkscape-svg, image/gif,
+    # image/webp, and compound project targets.
+    _derived_image_targets = {
+        "BITMAP", "PIXMAP", "application/x-qt-image",
+        "image/jpeg", "image/jpg",
+        "image/bmp", "image/x-bmp", "image/x-MS-bmp", "image/x-win-bitmap",
+        "image/x-icon", "image/x-ico", "image/vnd.microsoft.icon",
+        "application/ico", "image/ico", "image/icon", "text/ico",
+        "image/tiff", "image/cur", "image/x-cursor",
+        "image/pbm", "image/pgm", "image/ppm",
+        "image/x-portable-anymap", "image/x-portable-bitmap",
+        "image/x-portable-graymap", "image/x-portable-pixmap",
+        "image/xbm", "image/x-xbitmap", "image/xpm", "image/x-xpixmap",
+    }
     _protocol_targets = {
         "TIMESTAMP", "TARGETS", "MULTIPLE", "SAVE_TARGETS",
         "DELETE", "INSERT_SELECTION", "INSERT_PROPERTY",
     }
     _legacy_text_targets = {"STRING", "COMPOUND_TEXT", "TEXT"}
     _utf8_text_targets = {"UTF8_STRING", "text/plain;charset=utf-8"}
+    _derived_text_targets = {
+        "GTK_TEXT_BUFFER_CONTENTS",
+        "x-kde-passwordManagerHint",
+    }
+
+    @classmethod
+    def _is_derived_text_target(cls, name):
+        return (
+            name in cls._derived_text_targets
+            or name.startswith("_JAVA_DATAFLAVOR:")
+        )
+
+    @classmethod
+    def _is_skippable_refusal(cls, name, has_utf8):
+        if not has_utf8:
+            return False
+        if name in cls._legacy_text_targets:
+            return True
+        if name.startswith(("text/_moz_", "application/x-moz-")):
+            return True
+        if name.startswith("text/plain;charset=") and name.lower() != "text/plain;charset=utf-8":
+            return True
+        return False
 
     @staticmethod
     def _valid_png(data, payload):
@@ -273,24 +301,23 @@ class ClipboardBackup:
             return False
         width = int.from_bytes(payload[16:20], "big")
         height = int.from_bytes(payload[20:24], "big")
-        # Bound the decoded RGBA allocation independently of compressed size.
-        if not (0 < width * height <= 16 * 1024 * 1024):
-            return False
-        image = data.get_pixbuf()
-        return image is not None and (image.get_width(), image.get_height()) == (width, height)
+        # Bound decoded dimensions (allows dual-4K screenshots without
+        # blocking the GTK main loop on a full pixbuf decode).
+        return 0 < width * height <= 64 * 1024 * 1024
 
     def _targets(self, clipboard, targets, count, x):
         if not targets or count != len(targets):
             self._fail("no-targets")
             return
         atoms = {atom.name(): atom for atom in targets}
-        non_protocol = [name for name in atoms if name not in self._protocol_targets]
-        image_only = (
-            "image/png" in atoms
-            and bool(non_protocol)
-            and all(n.startswith("image/") or n in self._image_only_extras for n in non_protocol)
-        )
-        names = ["image/png"] if image_only else non_protocol
+        names = [name for name in atoms if name not in self._protocol_targets]
+        has_png = "image/png" in atoms
+        has_utf8 = any(n in self._utf8_text_targets for n in names)
+        if has_png:
+            names = [n for n in names if n not in self._derived_image_targets]
+        if has_utf8:
+            names = [n for n in names if not self._is_derived_text_target(n)]
+        png_only = has_png and names == ["image/png"]
         safe = {"TEXT", "STRING", "UTF8_STRING", "COMPOUND_TEXT"}
         if not names:
             self._fail("empty-targets")
@@ -303,7 +330,6 @@ class ClipboardBackup:
             self._fail(f"unsafe-targets:{','.join(unsafe[:4])}")
             return
 
-        has_utf8 = any(n in self._utf8_text_targets for n in names)
         values = {}
         budget = 24 * 1024 * 1024
         index = 0
@@ -324,9 +350,9 @@ class ClipboardBackup:
         def received(_clipboard, data, name):
             nonlocal budget
             size = data.get_length()
-            if size < 0 and has_utf8 and name in self._legacy_text_targets:
-                # Some X11 owners refuse STRING/COMPOUND_TEXT when the
-                # selection contains non-Latin-1 UTF-8 characters.
+            if size < 0 and self._is_skippable_refusal(name, has_utf8):
+                # Some X11 owners refuse legacy/derived text targets (e.g.
+                # STRING on non-Latin-1 UTF-8 or Firefox text/_moz_*).
                 advance()
                 return
             if not 0 <= size <= min(8 * 1024 * 1024, budget):
@@ -342,7 +368,7 @@ class ClipboardBackup:
             if len(payload) != size:
                 self._fail(f"length-mismatch:{name}")
                 return
-            if image_only and not self._valid_png(data, payload):
+            if png_only and not self._valid_png(data, payload):
                 self._fail("invalid-png")
                 return
             budget -= size

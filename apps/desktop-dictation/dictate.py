@@ -771,8 +771,12 @@ class Dictation:
         if not rec.released:
             self.end("Speech engine stopped before release")
             return
-        awaiting_modifier = (not rec.unsafe and time.monotonic() - rec.released < 2
-                             and self.root.query_pointer().mask & (X.Mod1Mask | X.Mod4Mask))
+        awaiting_modifier = (
+            not rec.unsafe and time.monotonic() - rec.released < 2
+            and self.root.query_pointer().mask & (
+                X.ShiftMask | X.ControlMask | X.Mod1Mask | X.Mod4Mask | X.Mod5Mask
+            )
+        )
         if self.pending_backup is not None or awaiting_modifier:
             if self.pending_backup is not None:
                 self.overlay.status.set_text("Waiting for previous paste")
@@ -798,16 +802,21 @@ class Dictation:
                 return False
             GLib.timeout_add(15, after_focus_settle)
             return
-        # Briefly allow an in-flight clipboard backup to complete before blocking.
+        # Allow an in-flight clipboard backup up to 1.5 s from first commit check.
         if (not rec.unsafe and rec.backup and not rec.backup.ready
-                and not getattr(rec.backup, "failed", False)
-                and time.monotonic() - rec.released < 0.5):
-            def after_backup():
-                if self.recording is rec:
-                    self.commit(text)
-                return False
-            GLib.timeout_add(15, after_backup)
-            return
+                and not getattr(rec.backup, "failed", False)):
+            wait_started = getattr(rec, "backup_wait_started", None)
+            if wait_started is None:
+                rec.backup_wait_started = time.monotonic()
+                wait_started = rec.backup_wait_started
+            if time.monotonic() - wait_started < 1.5:
+                self.overlay.status.set_text("Backing up clipboard…")
+                def after_backup():
+                    if self.recording is rec:
+                        self.commit(text)
+                    return False
+                GLib.timeout_add(15, after_backup)
+                return
         timestamp = GdkX11.x11_get_server_time(self.overlay.get_window())
         # GTK can request fresh server time while handling the paste. Keep
         # that conversion distinct from one tagged with the directed event.
@@ -982,7 +991,8 @@ class Dictation:
             detail = ""
             if reason == "Couldn’t back up clipboard" and rec.backup:
                 fail_reason = getattr(rec.backup, "fail_reason", None)
-                detail = f" detail={fail_reason or 'pending'}"
+                elapsed_ms = int((time.monotonic() - rec.started) * 1000)
+                detail = f" detail={fail_reason or 'pending'} elapsed_ms={elapsed_ms}"
             log_diagnostic(f"paste blocked app={rec.app_name} reason={reason or 'unknown'}{detail}")
             self.recover(text, reason=reason)
 
