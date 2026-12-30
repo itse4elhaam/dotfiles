@@ -38,6 +38,15 @@ export T3CODE_DESKTOP_LAUNCHER_PATH="$HOME/.local/bin/t3"
 # Enable local CDP for non-invasive UI extensions (e.g. t3-copy-mode.service).
 cdp_port="${T3_CDP_PORT:-9333}"
 cdp_flag="--remote-debugging-port=$cdp_port"
+# In-app updates relaunch the AppImage without arguments. This hook puts the
+# flag back; see t3-apprun-env.bash.
+apprun_env="$script_dir/t3-apprun-env.bash"
+if [[ -r "$apprun_env" && "${BASH_ENV:-}" != "$apprun_env" ]]; then
+    if [[ -n "${BASH_ENV:-}" ]]; then
+        export T3_CHAINED_BASH_ENV="$BASH_ENV"
+    fi
+    export BASH_ENV="$apprun_env"
+fi
 
 if [[ "${1:-}" == --foreground ]]; then
     shift
