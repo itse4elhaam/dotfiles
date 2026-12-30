@@ -35,51 +35,76 @@ function loadScriptIfChanged() {
 
 loadScriptIfChanged();
 
-const injectedTargets = new Map(); // targetId -> { wsUrl, version }
+// One CDP session stays open per window. A reload keeps the target's id and URL,
+// so its DOMContentLoaded event is the only sign that Copy Mode has to go back in.
+const sessions = new Map(); // targetId -> { inject, close }
 
-async function injectTarget(target, forceReinject = false) {
-  const wsUrl = target.webSocketDebuggerUrl;
-  if (!wsUrl) return null;
+function openSession(target) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(wsUrl);
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    const pending = new Map();
     let nextId = 1;
-    const send = (method, params = {}) => {
+    const send = (method, params = {}) => new Promise((done, fail) => {
       const id = nextId++;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        fail(new Error(`${method} timed out`));
+      }, 5000);
+      pending.set(id, { done, fail, timer });
       ws.send(JSON.stringify({ id, method, params }));
-      return id;
+    });
+    const inject = async (reason) => {
+      const version = scriptVersion;
+      // While the document is still loading, leave it to the DOMContentLoaded event.
+      const expression = `document.readyState === "loading" ? "waiting-for-page" : ${copyModeSource}`;
+      const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, returnByValue: true });
+      if (exceptionDetails) {
+        throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+      }
+      console.log(`[t3-copy-mode] v${version} injected into ${target.title || target.url} (${reason}): ${JSON.stringify(result?.value)}`);
     };
-    let evalId = null;
-    const timer = setTimeout(() => {
-      try { ws.close(); } catch (_) {}
-      reject(new Error("CDP inject timeout"));
+    const session = { inject, close: () => ws.close() };
+    const connectTimer = setTimeout(() => {
+      ws.close();
+      reject(new Error("CDP connect timeout"));
     }, 5000);
 
-    ws.addEventListener("open", () => {
-      send("Page.enable");
-      send("Page.addScriptToEvaluateOnNewDocument", { source: copyModeSource });
-      const expr = forceReinject
-        ? `if (typeof window.__t3CopyModeCleanup === "function") window.__t3CopyModeCleanup();\n${copyModeSource}`
-        : copyModeSource;
-      evalId = send("Runtime.evaluate", { expression: expr, returnByValue: true });
-    });
-    ws.addEventListener("message", (ev) => {
+    ws.addEventListener("open", async () => {
+      clearTimeout(connectTimer);
       try {
-        const msg = JSON.parse(String(ev.data));
-        if (msg.id === evalId) {
-          clearTimeout(timer);
-          console.log(`[t3-copy-mode] v${scriptVersion} injected into ${target.title || target.url}: ${JSON.stringify(msg.result?.result?.value)}`);
-          ws.close();
-          resolve(msg.result?.result?.value);
-        }
+        await send("Page.enable");
+        resolve(session);
       } catch (err) {
-        clearTimeout(timer);
         ws.close();
         reject(err);
       }
     });
-    ws.addEventListener("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
+    ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.method === "Page.domContentEventFired") {
+        inject("page load").catch((err) => {
+          console.error(`[t3-copy-mode] inject failed for ${target.id}:`, err.message || err);
+          ws.close(); // The next poll reconnects and retries.
+        });
+        return;
+      }
+      const call = pending.get(msg.id);
+      if (!call) return;
+      pending.delete(msg.id);
+      clearTimeout(call.timer);
+      if (msg.error) call.fail(new Error(msg.error.message));
+      else call.done(msg.result);
+    });
+    ws.addEventListener("error", () => reject(new Error("CDP connection failed")));
+    ws.addEventListener("close", () => {
+      clearTimeout(connectTimer);
+      for (const { fail, timer } of pending.values()) {
+        clearTimeout(timer);
+        fail(new Error("CDP connection closed"));
+      }
+      pending.clear();
+      if (sessions.get(target.id) === session) sessions.delete(target.id);
+      reject(new Error("CDP connection closed"));
     });
   });
 }
@@ -101,55 +126,65 @@ async function runCheck() {
     }
     return 0;
   } catch (_) {
-    console.log(`cdp_reachable=false (launch T3 Code via ~/.local/bin/t3 to enable --remote-debugging-port=${PORT})`);
+    console.log(`cdp_reachable=false (Alt+V is off: quit T3 Code fully and reopen it via ~/.local/bin/t3 to enable --remote-debugging-port=${PORT})`);
     return 0;
   }
 }
 
-async function poll(force = false) {
-  if (loadScriptIfChanged()) {
-    console.log(`[t3-copy-mode] detected script update -> hot-reloading v${scriptVersion}`);
-    force = true;
-  }
+let polling = false;
+async function poll() {
+  if (polling) return; // Overlapping polls would open two sessions per window.
+  polling = true;
   try {
-    const pages = await fetchPages();
-    const liveIds = new Set(pages.map((p) => p.id));
-    for (const id of [...injectedTargets.keys()]) {
-      if (!liveIds.has(id)) injectedTargets.delete(id);
-    }
-    for (const t of pages) {
-      const prev = injectedTargets.get(t.id);
-      const needsInject = ONCE || force || !prev || prev.wsUrl !== t.webSocketDebuggerUrl || prev.version !== scriptVersion;
-      if (!needsInject) continue;
-      try {
-        await injectTarget(t, Boolean(prev) || force);
-        injectedTargets.set(t.id, { wsUrl: t.webSocketDebuggerUrl, version: scriptVersion });
-      } catch (err) {
-        console.error(`[t3-copy-mode] inject failed for ${t.id}:`, err.message || err);
+    if (loadScriptIfChanged() && sessions.size > 0) {
+      console.log(`[t3-copy-mode] detected script update -> hot-reloading v${scriptVersion}`);
+      for (const [id, session] of sessions) {
+        await session.inject("script update").catch((err) => {
+          console.error(`[t3-copy-mode] inject failed for ${id}:`, err.message || err);
+        });
       }
     }
-  } catch (_) {
-    if (injectedTargets.size > 0) injectedTargets.clear();
+    let pages;
+    try {
+      pages = await fetchPages();
+    } catch (_) {
+      return; // T3 is closed or has no debugging port; --check tells which.
+    }
+    for (const target of pages) {
+      if (sessions.has(target.id)) continue;
+      let session;
+      try {
+        session = await openSession(target);
+        sessions.set(target.id, session);
+        await session.inject("connect");
+      } catch (err) {
+        console.error(`[t3-copy-mode] inject failed for ${target.id}:`, err.message || err);
+        sessions.delete(target.id);
+        session?.close();
+      }
+    }
+  } finally {
+    polling = false;
   }
 }
 
 if (CHECK) {
   process.exit(await runCheck());
 } else if (ONCE) {
-  await poll(true);
+  await poll();
   process.exit(0);
 } else {
   console.log(`[t3-copy-mode] watching CDP on http://127.0.0.1:${PORT} + hot-reloading ${SCRIPT_PATH}`);
-  await poll(false);
+  await poll();
   let debounce = null;
   try {
     fs.watch(path.dirname(SCRIPT_PATH), (_ev, filename) => {
       if (filename && filename !== path.basename(SCRIPT_PATH)) return;
       clearTimeout(debounce);
-      debounce = setTimeout(() => { poll(false); }, 120);
+      debounce = setTimeout(() => { poll(); }, 120);
     });
   } catch (err) {
     console.warn(`[t3-copy-mode] fs.watch unavailable, using poll fallback:`, err.message || err);
   }
-  setInterval(() => { poll(false); }, 2000);
+  setInterval(() => { poll(); }, 2000);
 }
