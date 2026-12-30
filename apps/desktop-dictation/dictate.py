@@ -798,6 +798,16 @@ class Dictation:
                 return False
             GLib.timeout_add(15, after_focus_settle)
             return
+        # Briefly allow an in-flight clipboard backup to complete before blocking.
+        if (not rec.unsafe and rec.backup and not rec.backup.ready
+                and not getattr(rec.backup, "failed", False)
+                and time.monotonic() - rec.released < 0.5):
+            def after_backup():
+                if self.recording is rec:
+                    self.commit(text)
+                return False
+            GLib.timeout_add(15, after_backup)
+            return
         timestamp = GdkX11.x11_get_server_time(self.overlay.get_window())
         # GTK can request fresh server time while handling the paste. Keep
         # that conversion distinct from one tagged with the directed event.
@@ -969,7 +979,11 @@ class Dictation:
             GLib.timeout_add(max(1, remaining_ms), settle, True)
             self.events()
         else:
-            log_diagnostic(f"paste blocked app={rec.app_name} reason={reason or 'unknown'}")
+            detail = ""
+            if reason == "Couldn’t back up clipboard" and rec.backup:
+                fail_reason = getattr(rec.backup, "fail_reason", None)
+                detail = f" detail={fail_reason or 'pending'}"
+            log_diagnostic(f"paste blocked app={rec.app_name} reason={reason or 'unknown'}{detail}")
             self.recover(text, reason=reason)
 
 

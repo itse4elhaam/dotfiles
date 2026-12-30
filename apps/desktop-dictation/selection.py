@@ -236,19 +236,34 @@ class ClipboardBackup:
     """Back up passive clipboard formats while speaking, retaining their original bytes."""
     def __init__(self, clipboard, x, owner, saved=None):
         self.ready = saved is not None or not owner
+        self.failed = False
+        self.fail_reason = None
         self.values = {} if saved is None else saved
         if not self.ready:
             clipboard.request_targets(self._targets, x)
 
+    def _fail(self, reason):
+        self.failed = True
+        self.fail_reason = reason
+
     # Gtk.Clipboard.set_image on Pop!_OS advertises one pixbuf through these
-    # encoders in order. ICO cannot encode a large screenshot. Match the full
-    # offer, since a subset or an extra target can be independently authored.
+    # encoders in order. ICO cannot encode a large screenshot. Match pure
+    # image-only offers so we back up lossless image/png without tripping on
+    # ICO or BMP encoders, while keeping compound offers (e.g. PNG + project
+    # data) intact.
     _gtk_image_offer = (
         "TIMESTAMP", "TARGETS", "MULTIPLE", "SAVE_TARGETS", "image/png", "image/jpeg",
         "image/bmp", "image/x-bmp", "image/x-MS-bmp", "image/x-icon", "image/x-ico",
         "image/x-win-bitmap", "image/vnd.microsoft.icon", "application/ico",
         "image/ico", "image/icon", "text/ico", "image/tiff",
     )
+    _image_only_extras = {"application/ico", "text/ico"}
+    _protocol_targets = {
+        "TIMESTAMP", "TARGETS", "MULTIPLE", "SAVE_TARGETS",
+        "DELETE", "INSERT_SELECTION", "INSERT_PROPERTY",
+    }
+    _legacy_text_targets = {"STRING", "COMPOUND_TEXT", "TEXT"}
+    _utf8_text_targets = {"UTF8_STRING", "text/plain;charset=utf-8"}
 
     @staticmethod
     def _valid_png(data, payload):
@@ -266,39 +281,73 @@ class ClipboardBackup:
 
     def _targets(self, clipboard, targets, count, x):
         if not targets or count != len(targets):
+            self._fail("no-targets")
             return
         atoms = {atom.name(): atom for atom in targets}
-        gtk_image = tuple(atom.name() for atom in targets) == self._gtk_image_offer
-        protocol = {"TIMESTAMP", "TARGETS", "MULTIPLE", "SAVE_TARGETS"}
-        names = ["image/png"] if gtk_image else [name for name in atoms if name not in protocol]
+        non_protocol = [name for name in atoms if name not in self._protocol_targets]
+        image_only = (
+            "image/png" in atoms
+            and bool(non_protocol)
+            and all(n.startswith("image/") or n in self._image_only_extras for n in non_protocol)
+        )
+        names = ["image/png"] if image_only else non_protocol
         safe = {"TEXT", "STRING", "UTF8_STRING", "COMPOUND_TEXT"}
-        if not names or len(names) > 32 or any(n not in safe and "/" not in n for n in names):
+        if not names:
+            self._fail("empty-targets")
+            return
+        if len(names) > 32:
+            self._fail(f"too-many-targets:{len(names)}")
+            return
+        unsafe = [n for n in names if n not in safe and "/" not in n]
+        if unsafe:
+            self._fail(f"unsafe-targets:{','.join(unsafe[:4])}")
             return
 
+        has_utf8 = any(n in self._utf8_text_targets for n in names)
         values = {}
         budget = 24 * 1024 * 1024
+        index = 0
+
+        def advance():
+            nonlocal index
+            index += 1
+            if index >= len(names):
+                if values:
+                    self.values = values
+                    self.ready = True
+                else:
+                    self._fail("no-values")
+            else:
+                next_name = names[index]
+                clipboard.request_contents(atoms[next_name], received, next_name)
 
         def received(_clipboard, data, name):
             nonlocal budget
             size = data.get_length()
+            if size < 0 and has_utf8 and name in self._legacy_text_targets:
+                # Some X11 owners refuse STRING/COMPOUND_TEXT when the
+                # selection contains non-Latin-1 UTF-8 characters.
+                advance()
+                return
             if not 0 <= size <= min(8 * 1024 * 1024, budget):
+                self._fail(f"size:{name}={size}")
                 return
             bits = data.get_format()
             # GDK can expose format-32 words as native longs. Only retain
             # formats whose bytes can be replayed directly as X11 elements.
             if bits not in (8, 16) or size % (bits // 8) or not data.get_data_type():
+                self._fail(f"format:{name}:bits={bits}:size={size}")
                 return
             payload = bytes(data.get_data() or b"")
-            if len(payload) != size or (gtk_image and not self._valid_png(data, payload)):
+            if len(payload) != size:
+                self._fail(f"length-mismatch:{name}")
+                return
+            if image_only and not self._valid_png(data, payload):
+                self._fail("invalid-png")
                 return
             budget -= size
             values[x.intern_atom(name)] = (
                 x.intern_atom(data.get_data_type().name()), bits, payload)
-            if len(values) == len(names):
-                self.values = values
-                self.ready = True
-            else:
-                next_name = names[len(values)]
-                clipboard.request_contents(atoms[next_name], received, next_name)
+            advance()
 
         clipboard.request_contents(atoms[names[0]], received, names[0])
