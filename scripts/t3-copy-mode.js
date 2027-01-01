@@ -108,6 +108,9 @@
 
   const hud = document.createElement("div");
   hud.id = HUD_ID;
+  // T3's window capture listener otherwise redirects the first motion to the draft.
+  hud.tabIndex = -1;
+  hud.setAttribute("data-keybinding-capture", "");
   document.documentElement.appendChild(hud);
 
   const caret = document.createElement("div");
@@ -144,6 +147,7 @@
     hud.innerHTML = `<span class="badge">${escapeHtml(msg)}</span>`;
     toastTimer = setTimeout(() => {
       if (mode === "off") hud.className = "";
+      else renderHud();
     }, 1000);
   }
 
@@ -172,7 +176,7 @@
       hud.innerHTML = `<span class="badge">V-LINE</span><span class="hints"><b>j/k</b> · <b>Alt+j/k</b> 6L · <b>o</b> swap · <b>q/Enter</b> cite · <b>s</b> side · <b>y</b> yank${pendingTag}</span>`;
     } else {
       hud.className = "active";
-      hud.innerHTML = `<span class="badge">COPY</span><span class="hints"><b>h/j/k/l</b> · <b>Alt+j/k</b> 6L · <b>{/}</b> para · <b>v/V</b> select · <b>/</b> search · <b>gf</b> open · <b>Esc</b> exit${pendingTag}</span>`;
+      hud.innerHTML = `<span class="badge">COPY</span><span class="hints"><b>h/j/k/l</b> · <b>Tab/⇧Tab</b> cells · <b>{/}</b> para · <b>v/V</b> select · <b>/</b> search · <b>gf</b> open · <b>Esc</b> exit${pendingTag}</span>`;
     }
     updateCaretRect();
   }
@@ -197,6 +201,7 @@
         r.setEnd(node, off);
         rect = r.getBoundingClientRect();
       }
+      if (!rect.height && node.matches?.("td, th")) return node.getBoundingClientRect();
       if ((!rect || rect.height === 0) && node.parentElement) {
         rect = node.parentElement.getBoundingClientRect();
       }
@@ -206,7 +211,7 @@
     }
   }
 
-  function updateCaretRect() {
+  function updateCaretRect(scroll = true) {
     if (mode === "off") {
       caret.className = "";
       return;
@@ -228,12 +233,12 @@
       caret.className = "active block";
     }
     const vh = window.innerHeight;
-    if (rect.top < 70 || rect.bottom > vh - 160) {
+    if (scroll && (rect.top < 70 || rect.bottom > vh - 160 || rect.left < 0 || rect.right > innerWidth)) {
       const sel = window.getSelection();
       const node = sel?.focusNode;
       const el = node ? (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement) : null;
-      el?.scrollIntoView({ block: "center", behavior: "instant" });
-      requestAnimationFrame(updateCaretRect);
+      el?.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      requestAnimationFrame(() => updateCaretRect(false));
     }
   }
 
@@ -343,6 +348,7 @@
   }
 
   function enterCopyMode() {
+    savedComposer = null;
     const active = document.activeElement;
     if (active && (active.isContentEditable || active.tagName === "TEXTAREA" || active.tagName === "INPUT")) {
       savedComposer = active;
@@ -353,6 +359,8 @@
     pendingOp = null;
     countBuf = "";
     goalX = null;
+    renderHud();
+    hud.focus({ preventScroll: true });
     if (anchor) {
       placeCaretAtNode(anchor);
       setTimeout(() => {
@@ -380,12 +388,13 @@
       const target = savedComposer && document.contains(savedComposer)
         ? savedComposer
         : document.querySelector('[contenteditable="true"], textarea');
-      if (target) setTimeout(() => target.focus(), 20);
+      if (target) target.focus({ preventScroll: true });
     }
   }
 
   function clickNativeSelectionMenu(kind) {
-    const menu = document.querySelector("[data-assistant-selection-menu]");
+    const menu = document.querySelector('[data-assistant-cite-action="enabled"]')?.closest('[role="toolbar"]')
+      || document.querySelector("[data-assistant-selection-menu]");
     if (!menu) return false;
     if (kind === "cite") {
       const btn = menu.querySelector('button[data-assistant-cite-action="enabled"]');
@@ -412,28 +421,24 @@
       return;
     }
     notifyT3Selection();
-    mode = "off";
-    pendingOp = null;
-    countBuf = "";
-    goalX = null;
-    renderHud();
-
-    requestAnimationFrame(() => {
+    // The toolbar mounts asynchronously. Never emit a synthetic shortcut or
+    // claim success when the selection was rejected (e.g. an oversized quote).
+    const selection = sel.getRangeAt(0).cloneRange();
+    let attempts = 0;
+    function tryAction() {
+      if (mode === "off" || !sel.rangeCount || !hud.isConnected) return;
+      const current = sel.getRangeAt(0);
+      if (current.compareBoundaryPoints(Range.START_TO_START, selection) ||
+          current.compareBoundaryPoints(Range.END_TO_END, selection)) return;
       if (clickNativeSelectionMenu(kind)) {
-        showToast(kind === "cite" ? "CITED ✓" : kind === "side-chat" ? "SIDE CHAT ✓" : "READING ✓");
-        return;
-      }
-      if (kind === "cite") {
-        const ev = new KeyboardEvent("keydown", {
-          key: "q", code: "KeyQ", ctrlKey: true, altKey: true, bubbles: true, cancelable: true,
-        });
-        window.dispatchEvent(ev);
-        document.dispatchEvent(ev);
-        showToast("CITED ✓");
+        exitCopyMode(false, false);
+      } else if (++attempts < 10) {
+        requestAnimationFrame(tryAction);
       } else {
-        showToast("SELECT ASSISTANT TEXT");
+        showToast("ACTION UNAVAILABLE · ESC BACK");
       }
-    });
+    }
+    requestAnimationFrame(tryAction);
   }
 
   function triggerYank() {
@@ -618,6 +623,79 @@
     return r;
   }
 
+  function cellAt(node) {
+    return (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest("th, td");
+  }
+
+  function land(sel, alter, node, offset) {
+    if (alter === "extend") sel.extend(node, offset);
+    else sel.collapse(node, offset);
+  }
+
+  // Walk the rendered lines of one cell, including runs split by inline markup.
+  // Native line movement treats T3's scroll wrapper as a separate caret stop.
+  function cellLine(cell, sign, from, x) {
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let best = null;
+    for (let node; (node = walker.nextNode());) {
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) {
+        if (!rect.width) continue;
+        const y = rect.top + rect.height / 2;
+        if (from && sign * (y - from.top - from.height / 2) < from.height / 2) continue;
+        const distance = Math.max(rect.left - x, x - rect.right, 0);
+        if (!best || sign * (y - best.y) < -5 ||
+            (Math.abs(y - best.y) <= 5 && distance < best.distance)) {
+          best = { node, rect, y, distance };
+        }
+      }
+    }
+    if (!best) return from ? null : [cell, 0];
+    const { node, rect, y } = best;
+    const hit = document.caretRangeFromPoint(Math.max(rect.left + 1, Math.min(rect.right - 1, x)), y);
+    if (hit && cell.contains(hit.startContainer)) return [hit.startContainer, hit.startOffset];
+    return [node, sign > 0 ? 0 : node.length];
+  }
+
+  function stepCell(sel, sign, alter, horizontal = false) {
+    const cell = cellAt(sel.focusNode);
+    if (!cell) return false;
+    const table = cell.closest("table");
+    const row = cell.parentElement;
+    const x = goalX ?? cell.getBoundingClientRect().left;
+    if (!horizontal) {
+      const line = cellLine(cell, sign, getFocusCaretRect(), x);
+      if (line) {
+        land(sel, alter, ...line);
+        return true;
+      }
+    }
+    const nextRow = table.rows[row.rowIndex + sign];
+    const target = horizontal
+      ? row.cells[cell.cellIndex + sign] || nextRow?.cells[sign > 0 ? 0 : nextRow.cells.length - 1]
+      : nextRow?.cells[cell.cellIndex];
+    if (target) {
+      if (horizontal) land(sel, alter, findFirstTextIn(target) || target, 0);
+      else land(sel, alter, ...cellLine(target, sign, null, x));
+      return true;
+    }
+    const source = table.closest("[data-assistant-citation-source]");
+    if (!source) return false;
+    const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    const wrapper = table.closest(".chat-markdown-table-container") || table;
+    walker.currentNode = wrapper;
+    if (sign > 0) {
+      while (walker.currentNode.lastChild) walker.currentNode = walker.currentNode.lastChild;
+    }
+    for (let node; (node = sign > 0 ? walker.nextNode() : walker.previousNode());) {
+      if (table.contains(node) || !node.textContent.trim() || node.parentElement.closest("button")) continue;
+      land(sel, alter, node, sign > 0 ? 0 : node.length);
+      return true;
+    }
+    return false;
+  }
+
   function stepVerticalOnce(sel, dir, alter) {
     const prevNode = sel.focusNode;
     const prevOff = sel.focusOffset;
@@ -626,30 +704,46 @@
       goalX = beforeRect.left + Math.min(4, beforeRect.width / 2);
     }
 
-    sel.modify(alter, dir, "line");
+    const sign = dir === "backward" ? -1 : 1;
+    const curEl = prevNode?.nodeType === Node.ELEMENT_NODE ? prevNode : prevNode?.parentElement;
+    const curMsg = curEl?.closest("[data-assistant-citation-source]");
+    if (stepCell(sel, sign, alter)) return;
+    if (!cellAt(prevNode)) sel.modify(alter, dir, "line");
+
+    // Chromium enters the last cell from below, even at the left margin.
+    const focus = sel.focusNode;
+    const el = focus?.nodeType === Node.ELEMENT_NODE ? focus : focus?.parentElement;
+    const table = el?.closest("table") || el?.closest(".chat-markdown-table-container")?.querySelector("table");
+    if (table?.rows.length && !cellAt(prevNode)) {
+      const row = table.rows[sign > 0 ? 0 : table.rows.length - 1];
+      const cells = [...row.cells];
+      const cell = cells.find(c => c.getBoundingClientRect().right >= goalX) || cells.at(-1);
+      land(sel, alter, ...cellLine(cell, sign, null, goalX));
+      return;
+    }
 
     const afterRect = getFocusCaretRect();
     const movedNode = sel.focusNode !== prevNode || sel.focusOffset !== prevOff;
     const movedLine = beforeRect && afterRect && (
       dir === "backward" ? afterRect.top < beforeRect.top - 3 : afterRect.top > beforeRect.top + 3
     );
-    if (movedNode && movedLine && !isInsideEditor(sel.focusNode)) {
+    if (movedNode && movedLine && !isInsideEditor(sel.focusNode) && (!curMsg || curMsg.contains(sel.focusNode))) {
       return;
     }
 
+    land(sel, alter, prevNode, prevOff);
     if (!beforeRect) return;
     const lineH = Math.max(18, beforeRect.height || 22);
-    const sign = dir === "backward" ? -1 : 1;
     const baseY = dir === "backward" ? beforeRect.top : beforeRect.bottom;
     const targetX = goalX ?? (beforeRect.left + 4);
 
     const yMults = [0.6, 1.15, 1.75, 2.5, 3.5, 5.0, 7.0];
     const xTries = [targetX, beforeRect.left + 4, Math.max(300, targetX - 60)];
-    for (const m of yMults) {
+    for (const m of cellAt(prevNode) ? [] : yMults) {
       const py = baseY + sign * lineH * m;
       for (const px of xTries) {
         const r = caretPointInChat(px, py);
-        if (!r) continue;
+        if (!r || (curMsg && !curMsg.contains(r.startContainer))) continue;
         if (r.startContainer === prevNode && r.startOffset === prevOff) continue;
         const probeRect = r.getBoundingClientRect();
         if (probeRect && probeRect.height > 0) {
@@ -669,8 +763,6 @@
 
     // If we hit the top/bottom edge of an assistant message, cross cleanly into the
     // previous/next assistant message in the thread (works across all older turns!).
-    const curEl = prevNode ? (prevNode.nodeType === 1 ? prevNode : prevNode.parentElement) : null;
-    const curMsg = curEl?.closest("[data-assistant-citation-source]");
     const allMsgs = [...document.querySelectorAll("[data-assistant-citation-source]")];
     if (curMsg && allMsgs.length > 1) {
       const idx = allMsgs.indexOf(curMsg);
@@ -698,7 +790,9 @@
     const alter = mode === "visual" || mode === "visual-line" ? "extend" : "move";
     if (granularity === "line") {
       for (let i = 0; i < repeat; i++) {
+        const node = sel.focusNode, offset = sel.focusOffset;
         stepVerticalOnce(sel, direction, alter);
+        if (sel.focusNode === node && sel.focusOffset === offset) break;
       }
     } else {
       goalX = null;
@@ -721,6 +815,7 @@
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
+      if (e.repeat) return;
       if (mode === "off") enterCopyMode();
       else exitCopyMode(true, true);
       return;
@@ -820,6 +915,17 @@
     }
 
     switch (e.key) {
+      case "Tab": {
+        const sel = window.getSelection();
+        goalX = null;
+        const alter = mode.startsWith("visual") ? "extend" : "move";
+        for (let i = consumeCount(); i > 0; i--) {
+          if (!stepCell(sel, e.shiftKey ? -1 : 1, alter, true)) break;
+        }
+        notifyT3Selection();
+        renderHud();
+        break;
+      }
       case "h": case "ArrowLeft":  move("backward", "character", consumeCount(1)); break;
       case "l": case "ArrowRight": move("forward", "character", consumeCount(1)); break;
       case "j": case "ArrowDown":  move("forward", "line", consumeCount(1)); break;
