@@ -24,7 +24,13 @@ Before reading WhatsApp or Discord, follow the corresponding `~/.agents/skills/w
 
 ## Keep the user working
 
-Follow `~/.agents/skills/uninterrupted-work/SKILL.md` for all machine interactions, including tests, automation and delegated work. Never disrupt the user's session, take focus, simulate desktop input, open pop-ups, reload or restart their apps. Use only the T3 sidebar browser for T3 Code UI work. Never drive the Electron app. Find a non-disruptive alternative and report any verification gap.
+Follow the inline `## Uninterrupted work` rule below for all machine interactions, including tests, automation and delegated work. Never disrupt the user's session, take focus, simulate desktop input, open pop-ups, reload or restart their apps. Use only the T3 sidebar browser for T3 Code UI work. Never drive the Electron app. Find a non-disruptive alternative and report any verification gap.
+
+## Agent browser and self-unblocking
+
+Follow `~/.agents/skills/agent-web/SKILL.md` (`agent-web`) and `~/.config/agent-preferences/accounts.json` to run headless browser tasks, re-authenticate CLIs (`codex`, `claude`, `agy`, etc.), and sign up to zero-financial-risk services without asking or interrupting Elhaam's Edge window.
+
+Keep only two boundaries: use only allowed accounts and apps (never access unallowed ones or log out accounts placed in approved profiles) and never create financial risk (no credit cards, paid tiers, or auto-billing trials). Mechanical guard: `~/workspace/coding/skills/agent-web/tests/test_agent_web_guard.py`.
 
 ## Destructive paths and installs
 
@@ -68,7 +74,7 @@ Use the authorization already in force for each step. A side-ship brief carries 
 
 ## GitHub CLI only
 
-Use `gh` for every GitHub read and write. Never use the GitHub connector or any of its tools, including for lookups or fallback. Follow `~/.agents/skills/github-cli-only/SKILL.md` whenever work involves GitHub, and carry this rule into delegated work. If `gh` is unavailable or the effective account is wrong, report the blocker.
+Use `gh` for every GitHub read and write. Never use the GitHub connector or any of its tools, including for lookups or fallback. Follow `~/.agents/skills/github-cli/SKILL.md` whenever work involves GitHub, and carry this rule into delegated work. If `gh` is unavailable or the effective account is wrong, report the blocker.
 
 ## HTML design
 
