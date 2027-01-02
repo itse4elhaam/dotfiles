@@ -47,3 +47,9 @@ Leave every T3 Code thread's group unchanged unless Elhaam explicitly asks to gr
 ## Uninterrupted work
 
 Never interrupt Elhaam's active desktop session: leave focus, pointer, clipboard, windows, audio, and running apps alone; never open visible test windows or restart/reload user apps; use headless tests or T3's sidebar browser only.
+
+## Agent browser and self-unblocking
+
+Follow `~/.agents/skills/agent-web/SKILL.md` (`agent-web`) and `~/.config/agent-preferences/accounts.json` to run headless browser tasks, re-authenticate CLIs (`codex`, `claude`, `agy`, etc.), and sign up to zero-financial-risk services without asking or interrupting Elhaam's Edge window.
+
+Keep only two boundaries: use only allowed accounts and apps (never access unallowed ones or log out accounts placed in approved profiles) and never create financial risk (no credit cards, paid tiers, or auto-billing trials). Mechanical guard: `~/workspace/coding/skills/agent-web/tests/test_agent_web_guard.py`.
